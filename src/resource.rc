@@ -1,3 +1,5 @@
 #define IDI_APPICON 101
+#define IDR_MAODIE_HISS 201
 IDI_APPICON ICON "../assets/AppIcon.ico"
+IDR_MAODIE_HISS RCDATA "../assets/maodie_hiss.wav"
 1 24 "app.manifest"

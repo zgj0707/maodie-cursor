@@ -113,7 +113,11 @@ public:
                 localView[2] = (opts.view[2] - opts.x) / J;
                 localView[3] = (opts.view[3] - opts.y) / J;
             }
-            drawFx(ctx, Q, rig, +1, opts.hasView, opts.hasView ? localView : nullptr);
+            if (rig.maodie && Q.fx.meow > 0.02) {
+                drawMaodieHaBubble(ctx, rig, Q.fx, opts.hasView, opts.hasView ? localView : nullptr, ctx.globalAlpha());
+            } else {
+                drawFx(ctx, Q, rig, +1, opts.hasView, opts.hasView ? localView : nullptr);
+            }
         }
 
         ctx.restore();
@@ -1988,7 +1992,7 @@ private:
         ctx.stroke();
     }
 
-    void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose&, const CoatPalette& pal, bool) const {
+    void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose& y, const CoatPalette& pal, bool) const {
         double baseAlpha = ctx.globalAlpha();
 
         auto fillDecalOval = [&](const DecalProjector& dp, double rx, double ry, int segs, RGBA col, double alphaMul) {
@@ -2017,6 +2021,43 @@ private:
         // Soft cream highlights above inner eyes (BV15puzzVEen 00:16)
         for (double side : {1.0, -1.0}) {
             fillDecalOval(makeDecal(rig, side * 0.28, 0.42, 0.6), 4.8, 3.0, 16, MAODIE_CHEST, 0.52);
+        }
+
+        // Messy puffed fur spikes when Maodie is hissing (ugly-fierce puffed silhouette from BV15puzzVEen 01:53)
+        if (y.mouth.open > 0.25) {
+            Proj2 hc = project(rig.head);
+            ctx.setFillStyle(pal.fur);
+            for (double side : {-1.0, 1.0}) {
+                // Cheek puff spikes
+                for (int k = 0; k < 3; ++k) {
+                    double baseY = hc.y - 4.0 + k * 7.5;
+                    double baseX = hc.x + side * 22.0;
+                    ctx.beginPath();
+                    ctx.moveTo(baseX - side * 5.0, baseY - 5.2);
+                    ctx.lineTo(baseX + side * (8.5 + (k == 1 ? 3.5 : 0.0)), baseY + (k - 1) * 1.8);
+                    ctx.lineTo(baseX - side * 5.0, baseY + 5.2);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+                // Scruffy brow / crown tuft spikes
+                ctx.beginPath();
+                ctx.moveTo(hc.x + side * 6.0, hc.y - 16.0);
+                ctx.lineTo(hc.x + side * 14.5, hc.y - 24.5);
+                ctx.lineTo(hc.x + side * 16.0, hc.y - 13.0);
+                ctx.closePath();
+                ctx.fill();
+            }
+            // Spine hackles raised along the back
+            for (int k = 0; k < 4; ++k) {
+                double t = 0.2 + k * 0.2;
+                Proj2 sp = project(lerpV(rig.pelvis, rig.chest, t));
+                ctx.beginPath();
+                ctx.moveTo(sp.x - 4.5, sp.y - 9.0);
+                ctx.lineTo(sp.x, sp.y - 17.5);
+                ctx.lineTo(sp.x + 4.5, sp.y - 9.0);
+                ctx.closePath();
+                ctx.fill();
+            }
         }
 
         // Plump cream-apricot whisker pads & chin (softer, matching BV15puzzVEen 00:15/00:16)
@@ -2087,14 +2128,20 @@ private:
             bool maodieHiss = rig.maodie && (y.mouth.open > 0.25);
             ctx.setStrokeStyle((h > 0.5 || i > 0.5 || maodieHiss) ? pal.lid : pal.eye);
 
-            // Maodie iconic fierce hissing squinted eyes (BV15puzzVEen 01:53)
+            // Maodie iconic fierce ugly-hisssquinted slanted eyes + brow wrinkles (BV15puzzVEen 01:53)
             if (maodieHiss) {
                 std::vector<DecalPt> slit = {
-                    W.eval(-side * 4.4, 1.3),
-                    W.eval(0.0, -0.7),
-                    W.eval(side * 4.0, -0.1)
+                    W.eval(-side * 5.0, 2.2),
+                    W.eval(-side * 0.5, -1.2),
+                    W.eval(side * 4.4, -0.3)
                 };
-                strokeDecal(ctx, slit, false, 1.9, minW);
+                strokeDecal(ctx, slit, false, 2.25, minW);
+                // Angry scrunch brow wrinkle right above the squinted eye
+                std::vector<DecalPt> brow = {
+                    W.eval(-side * 4.2, 5.2),
+                    W.eval(side * 1.4, 2.2)
+                };
+                strokeDecal(ctx, brow, false, 1.35, minW);
                 continue;
             }
 
@@ -2148,13 +2195,16 @@ private:
                         ctx.closePath();
                         ctx.fill();
 
+                        // Real-time gaze tracking toward the red dot cursor
+                        double pxOff = clamp(G.lookX, -1.0, 1.0) * 1.75;
+                        double pyOff = clamp(G.lookY, -1.0, 1.0) * 1.15;
                         std::vector<DecalPt> pPts;
                         pPts.reserve(E);
                         for (int k = 0; k < E; ++k) {
                             double f = static_cast<double>(k) / E * TAU;
                             double v = std::sin(f);
-                            pPts.push_back(W.eval(std::cos(f) * I * 0.80,
-                                                  u + I * 0.80 * (v > 0 ? U * v : -m * v)));
+                            pPts.push_back(W.eval(pxOff + std::cos(f) * I * 0.72,
+                                                  u + pyOff + I * 0.72 * (v > 0 ? U * v : -m * v)));
                         }
                         ctx.setFillStyle(pal.pupil);
                         ctx.beginPath();
@@ -2167,22 +2217,22 @@ private:
                         ctx.closePath();
                         ctx.fill();
 
-                        DecalPt glint = W.eval(-1.05, u + 1.35);
+                        DecalPt glint = W.eval(pxOff - 0.95, u + pyOff + 1.25);
                         if (glint.ok) {
                             ctx.setFillStyle(RGBA::fromHex(0xFFFFFF, 230));
                             ctx.beginPath();
-                            ctx.arc(glint.u, glint.v, 0.98, 0.0, TAU);
+                            ctx.arc(glint.u, glint.v, 0.92, 0.0, TAU);
                             ctx.fill();
                         }
 
-                        // Slightly guarded flat upper eyelid line for the authentic Maodie stare
+                        // Guarded slightly lowered upper eyelid line for the authentic Maodie stare
                         std::vector<DecalPt> lidPts = {
-                            W.eval(-side * I * 0.95, u + I * 0.72),
-                            W.eval(0.0, u + I * 0.86),
-                            W.eval(side * I * 0.95, u + I * 0.56)
+                            W.eval(-side * I * 1.02, u + I * 0.64),
+                            W.eval(0.0, u + I * 0.78),
+                            W.eval(side * I * 1.02, u + I * 0.44)
                         };
                         ctx.setStrokeStyle(pal.lid);
-                        strokeDecal(ctx, lidPts, false, 1.35, minW);
+                        strokeDecal(ctx, lidPts, false, 1.55, minW);
                         ctx.setStrokeStyle(pal.lid);
                     } else {
                         ctx.setFillStyle(pal.pupil);
@@ -2240,18 +2290,19 @@ private:
                         }
                     }
                 }
-                // Long white whiskers fanning out from each cream cheek pad
+                // Long white whiskers fanning out (flare aggressively forward when hissing!)
+                bool hissWhisk = (y.mouth.open > 0.25);
                 for (double side : {1.0, -1.0}) {
                     auto wDec = makeDecal(rig, side * 0.44, -0.26, 1.0);
                     double wVis = smooth(wDec.eval(0, 0).f, 0.05, 0.25);
                     if (wVis <= 0.01) continue;
-                    ctx.setGlobalAlpha(baseAlpha * wVis * 0.92);
+                    ctx.setGlobalAlpha(baseAlpha * wVis * 0.95);
                     ctx.setStrokeStyle(MAODIE_WHISKER);
-                    ctx.setLineWidth(std::max(0.55, 0.78 / scale));
+                    ctx.setLineWidth(std::max(0.60, (hissWhisk ? 0.98 : 0.78) / scale));
                     for (int wi = 0; wi < 3; ++wi) {
-                        double dy = (wi - 1) * 1.9;
+                        double dy = (wi - 1) * (hissWhisk ? 2.4 : 1.9);
                         DecalPt a0 = wDec.eval(side * 0.6, dy);
-                        DecalPt a1 = wDec.eval(side * 12.2, dy - 1.3 + wi * 1.6);
+                        DecalPt a1 = wDec.eval(side * (hissWhisk ? 15.6 : 12.2), dy - (hissWhisk ? 2.6 : 1.3) + wi * (hissWhisk ? 2.8 : 1.6));
                         if (a0.ok && a1.ok) {
                             ctx.beginPath();
                             ctx.moveTo(a0.u, a0.v);
@@ -2270,8 +2321,9 @@ private:
             auto iA = makeDecal(rig, 0.0, -0.3, 0.6);
             double W = smooth(iA.eval(0, 0).f, 0.06, 0.24);
             if (W > 0.0) {
-                double b = mix(2.8, 8.0, std::sqrt(std::min(1.0, p)));
-                double qA = 12.5 * p;
+                double hissMul = (rig.maodie && p > 0.25) ? 1.34 : 1.0;
+                double b = mix(2.8, 8.0, std::sqrt(std::min(1.0, p))) * hissMul;
+                double qA = 12.5 * p * (rig.maodie ? 1.24 : 1.0);
                 double I = 3.2;
                 int S = hi ? 36 : 22;
                 auto fillPoly = [&](const std::vector<std::pair<double, double>>& pts, RGBA col) {
@@ -2309,10 +2361,16 @@ private:
                         fillPoly({{m * b * 0.74, I - 0.5 * p}, {m * b * 0.34, I + 0.3 * p}, {m * b * 0.52, I - 4.4 * p}},
                                  RGBA::fromHex(0xFFFFFF));
                     }
-                    // Maodie iconic 4-fang hiss: add lower canine pair
-                    if (rig.maodie && p > 0.5) {
+                    // Maodie iconic 4-fang hiss: add long lower canines + tiny incisors row
+                    if (rig.maodie && p > 0.45) {
                         for (double m : {1.0, -1.0}) {
-                            fillPoly({{m * b * 0.52, I - qA * 0.88}, {m * b * 0.24, I - qA * 0.90}, {m * b * 0.38, I - qA * 0.42}},
+                            fillPoly({{m * b * 0.56, I - qA * 0.88}, {m * b * 0.26, I - qA * 0.90}, {m * b * 0.40, I - qA * 0.34}},
+                                     RGBA::fromHex(0xFFFFFF));
+                        }
+                        // Tiny upper incisors between main fangs
+                        for (int ti = -1; ti <= 1; ++ti) {
+                            double tx = ti * b * 0.16;
+                            fillPoly({{tx - b * 0.06, I + 0.2 * p}, {tx + b * 0.06, I + 0.2 * p}, {tx, I - 1.5 * p}},
                                      RGBA::fromHex(0xFFFFFF));
                         }
                     }
@@ -2410,6 +2468,74 @@ private:
         ctx.fill();
         ctx.beginPath(); ctx.arc(Q.front().first, Q.front().second, widthFn(0.0) * 0.5, 0.0, TAU); ctx.fill();
         ctx.beginPath(); ctx.arc(Q.back().first, Q.back().second, widthFn(1.0) * 0.5, 0.0, TAU); ctx.fill();
+    }
+
+    static void drawMaodieHaBubble(Canvas2D& ctx, const SolvedRig& rig, const CatPose::Fx& fx, bool hasView, const double* view, double baseAlpha) {
+        double X = clamp(fx.meow, 0.0, 1.0);
+        double a = fx.boil * 23.0;
+        double c = mix(0.45, 1.05, X);
+        Proj2 R = project(rig.head);
+        double cx = R.x + clamp(rig.hz.x / HEAD_SCALE * 1.4, -1.0, 1.0) * 18.0;
+        double cy = R.y - 54.0;
+        double rx = 31.0 * c;
+        double ry = 20.5 * c;
+        if (hasView && view) {
+            cx = clamp(cx, view[0] + rx + 6.0, view[2] - rx - 6.0);
+            cy = clamp(cy, view[1] + ry + 6.0, view[3] - 20.0);
+        }
+
+        ctx.setGlobalAlpha(baseAlpha * smooth(X, 0.05, 0.35));
+
+        // Jagged explosive starburst comic bubble
+        constexpr int N = 20;
+        ctx.beginPath();
+        for (int i = 0; i < N; ++i) {
+            double ang = static_cast<double>(i) / N * TAU;
+            double spike = (i % 2 == 0) ? (1.16 + 0.10 * hashNoise(i + a)) : (0.76 + 0.06 * hashNoise(i + 7.0 + a));
+            double px = cx + std::cos(ang) * rx * spike;
+            double py = cy + std::sin(ang) * ry * spike;
+            if (i == 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.setFillStyle(RGBA::fromHex(0xFFFDF5));
+        ctx.fill();
+        ctx.setStrokeStyle(COL_INK);
+        ctx.setLineWidth(2.6 * c);
+        ctx.stroke();
+
+        // Bold vector hand-drawn "哈" (left-center)
+        auto seg = [&](double x0, double y0, double x1, double y1, double w, RGBA col) {
+            ctx.setStrokeStyle(col);
+            ctx.setLineWidth(w * c);
+            ctx.beginPath();
+            ctx.moveTo(cx + x0 * c, cy + y0 * c);
+            ctx.lineTo(cx + x1 * c, cy + y1 * c);
+            ctx.stroke();
+        };
+        // 口 (radical)
+        seg(-17.5, -5.5, -17.5,  3.5, 2.5, COL_INK);
+        seg(-17.5, -5.5, -11.5, -5.5, 2.5, COL_INK);
+        seg(-11.5, -5.5, -11.5,  3.5, 2.5, COL_INK);
+        seg(-17.5,  3.5, -11.5,  3.5, 2.5, COL_INK);
+        // 合 (right component: 人 + 一 + 口)
+        seg( -3.0, -9.2,  -9.8, -1.8, 2.5, COL_INK);
+        seg( -3.0, -9.2,   4.2, -1.8, 2.5, COL_INK);
+        seg( -7.2, -1.5,   1.2, -1.5, 2.2, COL_INK);
+        seg( -7.6,  2.2,  -7.6,  8.8, 2.4, COL_INK);
+        seg( -7.6,  2.2,   1.6,  2.2, 2.4, COL_INK);
+        seg(  1.6,  2.2,   1.6,  8.8, 2.4, COL_INK);
+        seg( -7.6,  8.8,   1.6,  8.8, 2.4, COL_INK);
+
+        // Bold crimson "!!"
+        const RGBA red = RGBA::fromHex(0xDC2626);
+        seg( 9.6, -9.5,  8.8,  2.5, 3.2, red);
+        ctx.setFillStyle(red);
+        ctx.beginPath(); ctx.arc(cx + 8.6 * c, cy + 7.4 * c, 1.9 * c, 0.0, TAU); ctx.fill();
+        seg(16.2, -9.5, 15.0,  2.5, 3.2, red);
+        ctx.beginPath(); ctx.arc(cx + 14.8 * c, cy + 7.4 * c, 1.9 * c, 0.0, TAU); ctx.fill();
+
+        ctx.setGlobalAlpha(baseAlpha);
     }
 
     static void drawMeowBubble(Canvas2D& ctx, const SolvedRig& rig, const CatPose::Fx& fx, bool hasView, const double* view, double baseAlpha) {

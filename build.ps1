@@ -23,7 +23,7 @@ if errorlevel 1 exit /b 1
 cl.exe /nologo /std:c++20 /EHsc /O2 /Oi /Ot /GL /fp:fast /MT /utf-8 /W4 /DUNICODE /D_UNICODE /DNDEBUG ^
   /Fo"$buildDir\main.obj" /Fe"$projDir\MaodieCursor.exe" ^
   "$projDir\src\main.cpp" "$buildDir\resource.res" ^
-  /link /SUBSYSTEM:WINDOWS /LTCG /OPT:REF /OPT:ICF /MANIFEST:NO
+  /link /SUBSYSTEM:WINDOWS /LTCG /OPT:REF /OPT:ICF /MANIFEST:NO winmm.lib
 "@ | Set-Content -Path $bat -Encoding ASCII
 
 cmd /c "`"$bat`""

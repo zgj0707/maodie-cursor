@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <psapi.h>
+#include <mmsystem.h>
 
 #include "canvas2d.h"
 #include "cat_pose.h"
@@ -1666,6 +1667,14 @@ struct App {
         }
 
         const auto& p = ctrl->update(dt, now);
+        if (ctrl->consumeHissSoundTrigger() && !selfTest && coat == cat::CatCoat::Maodie && !suspended) {
+            static ULONGLONG s_lastHissTick = 0;
+            ULONGLONG tick = GetTickCount64();
+            if (tick - s_lastHissTick > 900) {
+                s_lastHissTick = tick;
+                PlaySoundW(MAKEINTRESOURCEW(201), GetModuleHandleW(nullptr), SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
+            }
+        }
 
         // 7) Zero-API taskbar edge perch check: if cursor rests near the bottom taskbar edge, dangle tail!
         if (!selfTest && funAnimations && (monRect.bottom - workRect.bottom) >= 16) {
@@ -2182,6 +2191,8 @@ int runRenderSamples(const std::wstring& outDir) {
         {L"maodie_04_walk_3q.png",     cat::CatCoat::Maodie,   cat::ClipId::Walk,     0.25, -45 * cat::DEG, false},
         {L"maodie_05_side_walk.png",   cat::CatCoat::Maodie,   cat::ClipId::Walk,     0.25, -82 * cat::DEG, false},
         {L"maodie_06_hiss.png",        cat::CatCoat::Maodie,   cat::ClipId::Meow,     0.38,   0.0,           false},
+        {L"maodie_07_look_left.png",   cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,    0.0,           false},
+        {L"maodie_08_look_right.png",  cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,    0.0,           false},
     };
 
     for (const auto& s : samples) {
@@ -2189,6 +2200,29 @@ int runRenderSamples(const std::wstring& outDir) {
         double sDir = (wcscmp(s.filename, L"35_spin_cw_mid.png") == 0) ? -1.0 : 1.0;
         cat::CatPose pose = clips.eval(s.clip, s.t, s.yaw, sDir);
         pose.root.yaw += s.yaw;
+        if (wcscmp(s.filename, L"maodie_06_hiss.png") == 0) {
+            // Showcase low-crouch defensive ugly-fierce hiss + jagged "哈!!" bubble
+            pose.root.squash *= 0.88;
+            pose.chest.y -= 6.5;
+            pose.pelvis.y -= 3.5;
+            pose.head.y -= 7.5;
+            pose.head.pitch -= 16.0 * cat::DEG;
+            pose.legFL.x += 3.5; pose.legFR.x -= 3.5;
+            pose.legFL.z += 4.0; pose.legFR.z += 4.0;
+            pose.earL.pitch += 52.0 * cat::DEG; pose.earR.pitch += 52.0 * cat::DEG;
+            pose.earL.splay += 56.0 * cat::DEG; pose.earR.splay += 56.0 * cat::DEG;
+            pose.mouth.open = 1.05;
+            pose.fx.meow = 1.0;
+            pose.fx.loud = 1.0;
+        } else if (wcscmp(s.filename, L"maodie_07_look_left.png") == 0) {
+            pose.eyes.lookX = -1.0;
+            pose.eyes.lookY = -0.15;
+            pose.head.yaw = -0.18;
+        } else if (wcscmp(s.filename, L"maodie_08_look_right.png") == 0) {
+            pose.eyes.lookX = 1.0;
+            pose.eyes.lookY = -0.15;
+            pose.head.yaw = 0.18;
+        }
         canvas.resetState();
         canvas.clear();
         canvas.save();

@@ -248,6 +248,7 @@ public:
                 nextTripleMeowMs_ = nowMs + 4000.0;
                 clickTimes_[0] = clickTimes_[1] = clickTimes_[2] = 0.0;
                 meow(0.95);
+                pendingHissSound_ = true;
             }
         }
         if (hasQueuedDashPress_) {
@@ -366,6 +367,12 @@ public:
     }
 
     // Adaptive target frame rate hint: 0=active full refresh, 1=gentle transition (60Hz), 2=calm sit/sleep/idle (30Hz)
+    bool consumeHissSoundTrigger() {
+        bool v = pendingHissSound_;
+        pendingHissSound_ = false;
+        return v;
+    }
+
     int motionTier() const {
         if (isFunClip(pA_.name) || startleT_ > 0.0 || clipPopT_ > 0.0 || clipDeliverT_ > 0.0 || clipTossT_ > 0.0) {
             return 0;
@@ -678,6 +685,7 @@ public:
             if (canStartle && segHeadDist < 38.0 * GA_ &&
                 ((pokeApproach > 420.0 && cosToHead > 0.40) || (pokeSpd > 480.0 && cosToHead > 0.55 && prevHeadDist_ > 26.0 * GA_))) {
                 startleT_ = 1.0;
+                pendingHissSound_ = true;
                 nextStartleMs_ = lV_ + 2800.0;
                 headAimHold_ = 0.0;
                 w_.active = false;
@@ -1072,38 +1080,40 @@ public:
             clipNoteAlpha_ = std::max(0.0, clipNoteAlpha_ - dt / 0.25);
         }
 
-        // 8) Head-boop startle overlay (Issue #11): crisp 0.16s ballistic micro-hop (gravity parabola, lands fast!)
-        // followed by an unmistakable grounded Halloween-cat arched back + flattened airplane ears + puffed vertical tail + hiss!
+        // 8) Maodie low-crouch defensive hiss overlay (matching BV15puzzVEen 01:49-01:53):
+        // slams low into a defensive crouch, spreads front paws to brace, pins ears completely flat,
+        // wrinkles brow, opens mouth wide with 4 fangs, and triggers the jagged "哈!!" bubble!
         if (startleT_ > 0.0) {
-            startleT_ = std::max(0.0, startleT_ - dt / 0.58);
+            startleT_ = std::max(0.0, startleT_ - dt / 0.85);
             double uSt = 1.0 - startleT_;
-            double hopU = clamp(uSt / 0.28, 0.0, 1.0);
-            double hopArc = (uSt < 0.28) ? (4.0 * hopU * (1.0 - hopU)) : 0.0;
-            double archEnv = ss(0.05, 0.20, uSt) * (1.0 - ss(0.72, 1.0, uSt));
-            double earEnv  = ss(0.0, 0.08, uSt)  * (1.0 - ss(0.75, 1.0, uSt));
-            double hissEnv = ss(0.04, 0.15, uSt) * (1.0 - ss(0.62, 0.90, uSt));
+            double crouchEnv = ss(0.0, 0.10, uSt) * (1.0 - ss(0.76, 1.0, uSt));
+            double earEnv    = ss(0.0, 0.07, uSt) * (1.0 - ss(0.80, 1.0, uSt));
+            double hissEnv   = ss(0.04, 0.14, uSt) * (1.0 - ss(0.72, 0.94, uSt));
             if (!kA_) {
-                bonusHop += 15.0 * hopArc;
-                pose.root.squash *= 1.0 + 0.10 * hopArc - 0.08 * ss(0.25, 0.34, uSt) * (1.0 - ss(0.34, 0.48, uSt));
-                pose.root.z   += -5.5 * archEnv;
-                pose.chest.y  += 7.5 * archEnv;
-                pose.pelvis.y += 9.0 * archEnv;
-                pose.chest.z  += -4.5 * archEnv;
-                pose.pelvis.z +=  5.5 * archEnv;
-                pose.head.y   += -6.5 * archEnv;
-                pose.head.z   += -7.0 * earEnv;
-                pose.head.pitch += -14.0 * DEG * earEnv;
-                pose.earL.pitch += 44.0 * DEG * earEnv;
-                pose.earR.pitch += 44.0 * DEG * earEnv;
-                pose.earL.splay += 48.0 * DEG * earEnv;
-                pose.earR.splay += 48.0 * DEG * earEnv;
-                pose.tail.lift   = mix(pose.tail.lift, 92.0 * DEG, earEnv);
-                pose.tail.curlUp = mix(pose.tail.curlUp, 4.0 * DEG, earEnv);
-                pose.tail.wave  += 0.32 * archEnv;
-                pose.tail.phase += uSt * 5.5 * TAU;
-                pose.eyes.open   = clamp(pose.eyes.open + 0.25 * earEnv, 0.0, 1.25);
+                pose.root.squash *= 1.0 - 0.14 * crouchEnv;
+                pose.chest.y  += -7.5 * crouchEnv;
+                pose.pelvis.y += -4.5 * crouchEnv;
+                pose.head.y   += -8.5 * crouchEnv;
+                pose.head.z   +=  3.5 * crouchEnv;
+                pose.head.pitch += -18.0 * DEG * earEnv;
+                pose.legFL.x  +=  3.8 * crouchEnv;
+                pose.legFR.x  += -3.8 * crouchEnv;
+                pose.legFL.z  +=  4.2 * crouchEnv;
+                pose.legFR.z  +=  4.2 * crouchEnv;
+                pose.earL.pitch += 52.0 * DEG * earEnv;
+                pose.earR.pitch += 52.0 * DEG * earEnv;
+                pose.earL.splay += 56.0 * DEG * earEnv;
+                pose.earR.splay += 56.0 * DEG * earEnv;
+                pose.tail.lift   = mix(pose.tail.lift, 26.0 * DEG, earEnv);
+                pose.tail.curlUp = mix(pose.tail.curlUp, 8.0 * DEG, earEnv);
+                pose.tail.wave  += 0.42 * crouchEnv;
+                pose.tail.phase += uSt * 6.5 * TAU;
+                pose.eyes.open   = clamp(pose.eyes.open * (1.0 - 0.72 * hissEnv), 0.15, 1.0);
                 pose.eyes.happy  = 0.0;
-                pose.mouth.open  = std::max(pose.mouth.open, 0.55 * hissEnv);
+                pose.mouth.open  = std::max(pose.mouth.open, 1.05 * hissEnv);
+                pose.fx.meow     = std::max(pose.fx.meow, hissEnv);
+                pose.fx.loud     = 1.0;
+                pose.fx.boil     = std::floor(uSt * 14.0) / 14.0;
             }
         }
 
@@ -1776,20 +1786,22 @@ private:
         double x = U + E.z * 0.12 - t_.z;
         double gA = std::hypot(MA, x);
         double TA = 0.0, NA = 0.0, Cq = 0.0;
-        if (u && gA > 0.5 * oA_) {
+        bool awakeTrack = !kA_ && D != ClipId::Sleep && D != ClipId::LieDown && D != ClipId::SpinFall && D != ClipId::Roll;
+        if (awakeTrack && gA > 0.5 * oA_) {
             double sA = CatPose::wrap(std::atan2(MA, x) - q_);
             TA = clamp(sA, -0.85, 0.85) * (std::fabs(sA) > 2.6 ? 0.3 : 1.0);
-            NA = clamp(sA * 1.4, -1.0, 1.0);
-            Cq = -clamp((oA_ - gA) / oA_, 0.0, 0.6) - 0.35 * (j_.active ? 1.0 : 0.0);
+            NA = clamp(sA * 1.65, -1.0, 1.0);
+            Cq = -clamp((oA_ - gA) / oA_, 0.0, 0.65) - 0.35 * (j_.active ? 1.0 : 0.0);
         }
-        double K = 1.0 - std::exp(-dt / 0.055);
+        double K = 1.0 - std::exp(-dt / 0.045);
         AV_.yaw += (TA * 0.8 - AV_.yaw) * K;
         AV_.ex += (NA - AV_.ex) * K;
         AV_.ey += (Cq - AV_.ey) * K;
         i.head.yaw += AV_.yaw * N;
         i.head.roll -= AV_.yaw * 0.12 * N;
-        i.eyes.lookX = clamp(i.eyes.lookX + AV_.ex * N, -1.0, 1.0);
-        i.eyes.lookY = clamp(i.eyes.lookY + AV_.ey * N, -1.0, 1.0);
+        double eyeW = awakeTrack ? std::max(N, 0.92) : N;
+        i.eyes.lookX = clamp(i.eyes.lookX + AV_.ex * eyeW, -1.0, 1.0);
+        i.eyes.lookY = clamp(i.eyes.lookY + AV_.ey * eyeW, -1.0, 1.0);
     }
 
     void applyFootPinning(CatPose& pose, double dt, ClipId E, int pawMask, double hopY) {
@@ -1949,6 +1961,7 @@ private:
 
     // Playful animation state & cooldowns (zero heap allocation, ~120 bytes total)
     bool funAnims_ = true;
+    bool pendingHissSound_ = false;
     bool edgePerch_ = false;
     bool idlePlayToggle_ = false;
     double perchW_ = 0.0, perchClock_ = 0.0;
