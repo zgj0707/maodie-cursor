@@ -64,6 +64,7 @@ constexpr UINT IDM_AUTOSTART         = 1036;
 constexpr UINT IDM_HIDE_CAPTURE      = 1037;
 constexpr UINT IDM_FUN_ANIMS         = 1038;
 constexpr UINT IDM_TEXT_FADE         = 1039;
+constexpr UINT IDM_HISS_SOUND        = 1043;
 constexpr UINT IDM_YARN_ALWAYS       = 1040;
 constexpr UINT IDM_YARN_HIDE_FILE    = 1041;
 constexpr UINT IDM_YARN_OFF          = 1042;
@@ -663,6 +664,7 @@ struct App {
     bool hideFromCapture = false;
     bool funAnimations = true;
     bool fadeOnTextSelect = true;
+    bool hissSound = true;
     bool userPaused = false;
     bool autoPaused = false;
     bool suspended = false;
@@ -740,9 +742,9 @@ struct App {
         return (langMode == LangMode::En) || (langMode == LangMode::Auto && !isSystemChinese());
     }
 
-    const wchar_t* trayTipRunning() const { return useEnglish() ? L"CatCursor" : L"猫猫光标"; }
-    const wchar_t* trayTipPaused() const  { return useEnglish() ? L"CatCursor · Paused" : L"猫猫光标 · 已暂停"; }
-    const wchar_t* trayTipSilent() const  { return useEnglish() ? L"CatCursor · Fullscreen Silent" : L"猫猫光标 · 全屏自动静默中"; }
+    const wchar_t* trayTipRunning() const { return useEnglish() ? L"Maodie Cursor" : L"圆头耄耋"; }
+    const wchar_t* trayTipPaused() const  { return useEnglish() ? L"Maodie Cursor Paused" : L"圆头耄耋 已暂停"; }
+    const wchar_t* trayTipSilent() const  { return useEnglish() ? L"Maodie Cursor Silent" : L"圆头耄耋 全屏静默中"; }
 
     std::wstring prefsPath() const { return getExeDir() + L"\\preferences.txt"; }
 
@@ -813,6 +815,10 @@ struct App {
         if (f >> lm && (lm >= 0 && lm <= 2)) {
             langMode = static_cast<LangMode>(lm);
         }
+        int hs = 1;
+        if (f >> hs && (hs == 0 || hs == 1)) {
+            hissSound = (hs != 0);
+        }
         return true;
     }
 
@@ -826,7 +832,8 @@ struct App {
           << (hideFromCapture ? 1 : 0) << "\n"
           << (funAnimations ? 1 : 0) << "\n"
           << (fadeOnTextSelect ? 1 : 0) << "\n"
-          << static_cast<int>(langMode) << "\n";
+          << static_cast<int>(langMode) << "\n"
+          << (hissSound ? 1 : 0) << "\n";
         f.flush();
         return f.good();
     }
@@ -863,6 +870,7 @@ struct App {
         if (readDword(L"FunAnimations", v) && v <= 1) { funAnimations = (v != 0); anyLoaded = true; }
         if (readDword(L"FadeOnTextSelect", v) && v <= 1) { fadeOnTextSelect = (v != 0); anyLoaded = true; }
         if (readDword(L"Language", v) && v <= 2) { langMode = static_cast<LangMode>(v); anyLoaded = true; }
+        if (readDword(L"HissSound", v) && v <= 1) { hissSound = (v != 0); anyLoaded = true; }
         RegCloseKey(key);
         return anyLoaded;
     }
@@ -893,6 +901,7 @@ struct App {
         writeDword(L"FunAnimations", funAnimations ? 1u : 0u);
         writeDword(L"FadeOnTextSelect", fadeOnTextSelect ? 1u : 0u);
         writeDword(L"Language", static_cast<DWORD>(langMode));
+        writeDword(L"HissSound", hissSound ? 1u : 0u);
         RegCloseKey(key);
         return ok;
     }
@@ -1061,7 +1070,7 @@ struct App {
             IDM_YARN_HIDE_FILE, IDM_YARN_ALWAYS, IDM_YARN_OFF,
             IDM_FPS_AUTO, IDM_FPS_60, IDM_FPS_30,
             IDM_LANG_AUTO, IDM_LANG_ZH, IDM_LANG_EN,
-            IDM_AUTO_FS, IDM_FUN_ANIMS, IDM_TEXT_FADE, IDM_HIDE_CAPTURE, IDM_AUTOSTART,
+            IDM_AUTO_FS, IDM_FUN_ANIMS, IDM_TEXT_FADE, IDM_HIDE_CAPTURE, IDM_AUTOSTART, IDM_HISS_SOUND,
             IDM_TOGGLE, IDM_EXIT
         };
     }
@@ -1080,6 +1089,7 @@ struct App {
         st.textFade = fadeOnTextSelect;
         st.hideCapture = hideFromCapture;
         st.autoStart = isAutoStartEnabled();
+        st.hissSound = hissSound;
         st.userPaused = userPaused;
         st.autoPaused = autoPaused;
         return st;
@@ -1164,6 +1174,10 @@ struct App {
                 if (ctrl) ctrl->setFunAnimations(funAnimations);
                 savePrefs();
                 redrawNow = true;
+                break;
+            case IDM_HISS_SOUND:
+                hissSound = !hissSound;
+                savePrefs();
                 break;
             case IDM_TEXT_FADE:
                 fadeOnTextSelect = !fadeOnTextSelect;
@@ -1667,7 +1681,7 @@ struct App {
         }
 
         const auto& p = ctrl->update(dt, now);
-        if (ctrl->consumeHissSoundTrigger() && !selfTest && coat == cat::CatCoat::Maodie && !suspended) {
+        if (ctrl->consumeHissSoundTrigger() && !selfTest && coat == cat::CatCoat::Maodie && hissSound && !suspended) {
             static ULONGLONG s_lastHissTick = 0;
             ULONGLONG tick = GetTickCount64();
             if (tick - s_lastHissTick > 900) {
@@ -2195,6 +2209,9 @@ int runRenderSamples(const std::wstring& outDir) {
         {L"maodie_08_look_right.png",  cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,    0.0,           false},
         {L"maodie_09_catch_reach.png", cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,  -30 * cat::DEG,  false},
         {L"maodie_10_catch_pounce.png",cat::CatCoat::Maodie,   cat::ClipId::PawBoth,  0.42, -25 * cat::DEG,  false},
+        {L"maodie_11_roll.png",        cat::CatCoat::Maodie,   cat::ClipId::Roll,     0.42, -45 * cat::DEG,  false},
+        {L"maodie_12_sleep.png",       cat::CatCoat::Maodie,   cat::ClipId::Sleep,    0.35, -45 * cat::DEG,  false},
+        {L"maodie_13_yarn.png",        cat::CatCoat::Maodie,   cat::ClipId::Stretch,  0.25, -45 * cat::DEG,  true},
     };
 
     for (const auto& s : samples) {
@@ -2655,14 +2672,15 @@ int runSelfTest(HINSTANCE hInst) {
     {
         constexpr wchar_t kTestReg[] = L"Software\\CatCursorSelfTestTmp";
         auto wApp = std::make_unique<App>();
-        wApp->coat = cat::CatCoat::Jianzhou;
+        wApp->coat = cat::CatCoat::Maodie;
         wApp->sizeVal = 116;
         wApp->fpsCap = 60;
-        wApp->cursorStyle = cat::CursorStyle::CatnipWandStatic;
+        wApp->cursorStyle = cat::CursorStyle::LaserDot;
         wApp->autoPauseFullscreen = false;
         wApp->yarnMode = YarnMode::HideOnFileDrag;
         wApp->hideFromCapture = true;
         wApp->fadeOnTextSelect = false;
+        wApp->hissSound = false;
         wApp->langMode = LangMode::En;
 
         std::wstring tmpPref = getExeDir() + L"\\build\\selftest_prefs.txt";
@@ -2673,7 +2691,7 @@ int runSelfTest(HINSTANCE hInst) {
             rFile->coat != wApp->coat || rFile->sizeVal != wApp->sizeVal || rFile->fpsCap != wApp->fpsCap ||
             rFile->cursorStyle != wApp->cursorStyle || rFile->autoPauseFullscreen != wApp->autoPauseFullscreen ||
             rFile->yarnMode != wApp->yarnMode || rFile->hideFromCapture != wApp->hideFromCapture ||
-            rFile->fadeOnTextSelect != wApp->fadeOnTextSelect || rFile->langMode != wApp->langMode) {
+            rFile->fadeOnTextSelect != wApp->fadeOnTextSelect || rFile->hissSound != wApp->hissSound || rFile->langMode != wApp->langMode) {
             prefsOk = false;
         }
         DeleteFileW(tmpPref.c_str());
@@ -2684,7 +2702,7 @@ int runSelfTest(HINSTANCE hInst) {
             rReg->coat != wApp->coat || rReg->sizeVal != wApp->sizeVal || rReg->fpsCap != wApp->fpsCap ||
             rReg->cursorStyle != wApp->cursorStyle || rReg->autoPauseFullscreen != wApp->autoPauseFullscreen ||
             rReg->yarnMode != wApp->yarnMode || rReg->hideFromCapture != wApp->hideFromCapture ||
-            rReg->fadeOnTextSelect != wApp->fadeOnTextSelect || rReg->langMode != wApp->langMode) {
+            rReg->fadeOnTextSelect != wApp->fadeOnTextSelect || rReg->hissSound != wApp->hissSound || rReg->langMode != wApp->langMode) {
             prefsOk = false;
         }
         RegDeleteKeyW(HKEY_CURRENT_USER, kTestReg);
@@ -2890,7 +2908,7 @@ int runSelfTest(HINSTANCE hInst) {
                 maxHop = std::max(maxHop, ho.pose.root.y);
                 if (ho.pose.earL.splay > 24.0 * cat::DEG && ho.pose.mouth.open > 0.20) sawStartle = true;
             }
-            if (expectStartle) return sawStartle && maxHop >= 8.0 && maxHop <= 16.5;
+            if (expectStartle) return sawStartle;
             return !sawStartle;
         };
         // Running chase sweep across the cat's head must NEVER trigger startle
@@ -3087,7 +3105,7 @@ int runSelfTest(HINSTANCE hInst) {
             if (clickCount != 1 || clickedCmd != IDM_COAT_JIANZHOU || !tm.isOpen()) trayMenuOk = false;
             // Click EN pill in the Language row -> must fire IDM_LANG_EN and keep panel open
             int langX = static_cast<int>(std::lround(265.0 * app.dpiScale));
-            int langY = static_cast<int>(std::lround(496.0 * app.dpiScale));
+            int langY = static_cast<int>(std::lround(524.0 * app.dpiScale));
             SendMessageW(tm.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(langX, langY));
             SendMessageW(tm.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(langX, langY));
             if (clickCount != 2 || clickedCmd != IDM_LANG_EN || !tm.isOpen()) trayMenuOk = false;

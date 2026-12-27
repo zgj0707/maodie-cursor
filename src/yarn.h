@@ -192,18 +192,7 @@ public:
             ctx.lineTo(pts.back().first, pts.back().second);
         };
 
-        // White sticker outline for tail and ball
-        traceTail();
-        ctx.setStrokeStyle(RGBA::fromHex(0xF6F6F3));
-        ctx.setLineWidth(r * 0.135 + 5.0);
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 3.4, 0.0, TAU);
-        ctx.setFillStyle(RGBA::fromHex(0xF6F6F3));
-        ctx.fill();
-
-        // Golden tail
+        // Golden tail (borderless to match Maodie's clean no-outline look)
         traceTail();
         ctx.setStrokeStyle(RGBA::fromHex(0xE9B53A));
         ctx.setLineWidth(r * 0.135);
@@ -214,6 +203,7 @@ public:
         ctx.arc(cx, cy, r, 0.0, TAU);
         ctx.setFillStyle(RGBA::fromHex(0xE9B53A));
         ctx.fill();
+        ctx.save();
         ctx.clip();
 
         // 3D rotated yarn strand lines
@@ -237,6 +227,14 @@ public:
                 pen = true;
             }
         }
+        ctx.stroke();
+        ctx.restore();
+
+        // Subtle warm edge definition without heavy white sticker outline
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0.0, TAU);
+        ctx.setStrokeStyle(RGBA::fromHex(0xA67610, 92));
+        ctx.setLineWidth(0.95);
         ctx.stroke();
         ctx.restore();
     }

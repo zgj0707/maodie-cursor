@@ -33,6 +33,7 @@ public:
         bool textFade = true;
         bool hideCapture = false;
         bool autoStart = false;
+        bool hissSound = true;
         bool userPaused = false;
         bool autoPaused = false;
         double liveFps = 0.0;
@@ -52,7 +53,7 @@ public:
         UINT yarnHideFile, yarnAlways, yarnOff;
         UINT fpsAuto, fps60, fps30;
         UINT langAuto, langZh, langEn;
-        UINT autoFs, funAnims, textFade, hideCapture, autoStart;
+        UINT autoFs, funAnims, textFade, hideCapture, autoStart, hissSound;
         UINT togglePause, exitApp;
     };
 
@@ -497,6 +498,7 @@ private:
             {L"选字/输入时自动半透明", L"Auto-Fade on Text Select", ids_.textFade,    2},
             {L"截图/录屏时隐藏",       L"Hide from Screen Capture", ids_.hideCapture, 3},
             {L"开机自启动",            L"Launch at Startup",        ids_.autoStart,   4},
+            {L"原声哈气音效",          L"Hiss Sound FX",            ids_.hissSound,   5},
         };
         for (const auto& td : toggles) {
             items_.push_back({
@@ -848,6 +850,7 @@ private:
                     case 2: return st.textFade;
                     case 3: return st.hideCapture;
                     case 4: return st.autoStart;
+                    case 5: return st.hissSound;
                 }
                 return false;
             default: return false;
@@ -1059,7 +1062,7 @@ private:
             canvas_.setFillStyle(dotCol);
             canvas_.beginPath(); canvas_.arc(px + 9.5, py + 9.5, 3.0, 0.0, TAU); canvas_.fill();
             drawTextAA(stTxt, px + 15.0, py, pw - 19.0, 19.0, fontSmall_, colTextMuted, DT_CENTER);
-            drawTextAA(en ? L"CatCursor" : L"猫猫光标", cx + PAD_X + 26.0, headerBarY_, 130.0, 23.0, fontTitle_, colTextMain, DT_LEFT);
+            drawTextAA(en ? L"Maodie Cursor" : L"圆头耄耋", cx + PAD_X + 26.0, headerBarY_, 130.0, 23.0, fontTitle_, colTextMain, DT_LEFT);
         }
 
         // 5) Segmented control background tracks
