@@ -35,7 +35,7 @@ public:
         bool hasView = false;
         double view[4] = {0, 0, 0, 0};
         bool shadow = true;
-        bool outline = true;
+        bool outline = false;
         bool rim = true;
         bool fx = true;
         double clipNoteAlpha = 0.0; // >0: cat holds a tiny sticker paper note in mouth (Ctrl+C)
@@ -172,17 +172,17 @@ private:
         {255, 255, 255}, {122, 100, 82}
     };
     static constexpr CoatPalette MAODIE_PAL = {
-        RGBA::fromHex(0xE5B880), RGBA::fromHex(0xB47F48),
-        RGBA::fromHex(0xDFA448), RGBA::fromHex(0x4A2E18),
-        RGBA::fromHex(0x8E2936), RGBA::fromHex(0xC28447),
-        true, RGBA::fromHex(0x17110D), true,
-        {255, 255, 255}, {178, 120, 62}
+        RGBA::fromHex(0xDDB27B), RGBA::fromHex(0xA87542),
+        RGBA::fromHex(0xC9903B), RGBA::fromHex(0x3D2615),
+        RGBA::fromHex(0x9E3342), RGBA::fromHex(0xBA824B),
+        true, RGBA::fromHex(0x16110D), true,
+        {255, 255, 255}, {168, 117, 66}
     };
-    static constexpr RGBA MAODIE_CREAM     = RGBA::fromHex(0xF7EFE2);
-    static constexpr RGBA MAODIE_CHEST     = RGBA::fromHex(0xF3E4CC);
-    static constexpr RGBA MAODIE_NOSE      = RGBA::fromHex(0xD9867A);
-    static constexpr RGBA MAODIE_NOSE_RIM  = RGBA::fromHex(0x9B5248);
-    static constexpr RGBA MAODIE_WHISKER   = RGBA::fromHex(0xF9F6F0);
+    static constexpr RGBA MAODIE_CREAM     = RGBA::fromHex(0xEFE1CB);
+    static constexpr RGBA MAODIE_CHEST     = RGBA::fromHex(0xE7CBA0);
+    static constexpr RGBA MAODIE_NOSE      = RGBA::fromHex(0xD68075);
+    static constexpr RGBA MAODIE_NOSE_RIM  = RGBA::fromHex(0x944F46);
+    static constexpr RGBA MAODIE_WHISKER   = RGBA::fromHex(0xF6F2EA);
     static constexpr RGBA JIANZHOU_TABBY = RGBA::fromHex(0xA38B73);
     static constexpr double HEAD_SCALE = 0.8;
     static constexpr double HEAD_PULL = 0.85;
@@ -303,17 +303,17 @@ private:
         double X = 41.0 - y;
         double A = -2.5 + 0.06 * y;
         if (maodie) {
-            // Round-head Maodie: compact rounded ears tucked smoothly along the skull dome
-            G = 13.8 + (fo - fi) * 0.38;
-            X = 27.5 - y * 0.62;
-            A = -4.6 + 0.04 * y;
-            fo *= 0.78;
-            fi *= 0.78;
-            th *= 0.64;
+            // Round-head Maodie: low-tucked flat airplane ears blended smoothly into the round skull dome
+            G = 13.0 + (fo - fi) * 0.30;
+            X = 22.8 - y * 0.56;
+            A = -5.8 + 0.04 * y;
+            fo *= 0.68;
+            fi *= 0.68;
+            th *= 0.52;
         }
-        const double e = 15.0, a = 13.0, c = -2.0;
-        double effPitch = maodie ? (ear.pitch * 0.30 + 1.18) : ear.pitch;
-        double effSplay = maodie ? (ear.splay * 0.30 + 1.12) : ear.splay;
+        const double e = 15.0, a = maodie ? 10.5 : 13.0, c = maodie ? -4.2 : -2.0;
+        double effPitch = maodie ? (ear.pitch * 0.25 + 1.32) : ear.pitch;
+        double effSplay = maodie ? (ear.splay * 0.25 + 1.18) : ear.splay;
         double h = -effPitch * J;
         double p = -effSplay * J;
         double T = G - e, R = X - a, iA = A - c;
@@ -1988,7 +1988,7 @@ private:
         ctx.stroke();
     }
 
-    void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose&, const CoatPalette&, bool) const {
+    void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose&, const CoatPalette& pal, bool) const {
         double baseAlpha = ctx.globalAlpha();
 
         auto fillDecalOval = [&](const DecalProjector& dp, double rx, double ry, int segs, RGBA col, double alphaMul) {
@@ -2019,22 +2019,28 @@ private:
             fillDecalOval(makeDecal(rig, side * 0.28, 0.42, 0.6), 4.8, 3.0, 16, MAODIE_CHEST, 0.52);
         }
 
-        // Plump cream whisker pads & chin
-        fillDecalOval(makeDecal(rig, 0.0, -0.34, 0.7), 11.4, 6.8, 22, MAODIE_CHEST, 0.92);
+        // Plump cream-apricot whisker pads & chin (softer, matching BV15puzzVEen 00:15/00:16)
+        fillDecalOval(makeDecal(rig, 0.0, -0.34, 0.7), 11.2, 6.4, 22, MAODIE_CHEST, 0.80);
         for (double side : {1.0, -1.0}) {
-            fillDecalOval(makeDecal(rig, side * 0.30, -0.26, 0.8), 8.2, 5.8, 20, MAODIE_CREAM, 0.98);
+            fillDecalOval(makeDecal(rig, side * 0.31, -0.26, 0.8), 7.8, 5.2, 20, MAODIE_CREAM, 0.88);
         }
-        fillDecalOval(makeDecal(rig, 0.0, -0.52, 0.7), 6.8, 4.4, 16, MAODIE_CREAM, 0.96);
+        fillDecalOval(makeDecal(rig, 0.0, -0.50, 0.7), 6.2, 3.9, 16, MAODIE_CREAM, 0.84);
 
-        // Soft chest fluff bib (blended slightly lower & narrower so it feels organic)
-        Vec3 chestFront = add(rig.chest, rig.F.dir({0.0, -4.5, 11.2}));
+        // Soft chest cream fluff with gentle ginger necklace bands
+        Vec3 chestFront = add(rig.chest, rig.F.dir({0.0, -5.0, 10.8}));
         Proj2 cp = project(chestFront);
         if (depthAt(cp.x, cp.y, 1 << PART_BODY) <= cp.depth + 8.0) {
-            ctx.setGlobalAlpha(baseAlpha * 0.68);
-            ctx.setFillStyle(MAODIE_CHEST);
+            ctx.setGlobalAlpha(baseAlpha * 0.42);
+            ctx.setFillStyle(MAODIE_CREAM);
             ctx.beginPath();
-            ctx.ellipse(cp.x, cp.y + 4.0, 9.2, 10.2, 0.0, 0.0, TAU);
+            ctx.ellipse(cp.x, cp.y + 4.5, 8.2, 9.8, 0.0, 0.0, TAU);
             ctx.fill();
+            ctx.setGlobalAlpha(baseAlpha * 0.36);
+            ctx.setStrokeStyle(pal.stripe);
+            ctx.setLineWidth(1.8);
+            ctx.beginPath();
+            ctx.arc(cp.x, cp.y - 4.0, 8.0, 0.45, PI - 0.45);
+            ctx.stroke();
         }
 
         // Soft pale cream toes/paws (subtle, not stark white boots)
@@ -2069,14 +2075,28 @@ private:
         double h = clamp(G.dizzy, 0.0, 1.0);
 
         for (double side : {1.0, -1.0}) {
-            auto W = makeDecal(rig, side * EYE_AZ + clamp(G.lookX, -1.0, 1.0) * 0.09,
-                               EYE_EL + clamp(G.lookY, -1.0, 1.0) * 0.09);
+            double eyeAz = rig.maodie ? (EYE_AZ * 1.04) : EYE_AZ;
+            double eyeEl = rig.maodie ? (EYE_EL + 0.03) : EYE_EL;
+            auto W = makeDecal(rig, side * eyeAz + clamp(G.lookX, -1.0, 1.0) * 0.09,
+                               eyeEl + clamp(G.lookY, -1.0, 1.0) * 0.09);
             double b = smooth(W.eval(0, 0).f, 0.08, 0.26);
             if (b <= 0.0) continue;
             ctx.setGlobalAlpha(baseAlpha * b);
             std::vector<DecalPt> qA;
             double i = std::max(c, 1.0 - smooth(a, 0.3, 0.55));
-            ctx.setStrokeStyle((h > 0.5 || i > 0.5) ? pal.lid : pal.eye);
+            bool maodieHiss = rig.maodie && (y.mouth.open > 0.25);
+            ctx.setStrokeStyle((h > 0.5 || i > 0.5 || maodieHiss) ? pal.lid : pal.eye);
+
+            // Maodie iconic fierce hissing squinted eyes (BV15puzzVEen 01:53)
+            if (maodieHiss) {
+                std::vector<DecalPt> slit = {
+                    W.eval(-side * 4.4, 1.3),
+                    W.eval(0.0, -0.7),
+                    W.eval(side * 4.0, -0.1)
+                };
+                strokeDecal(ctx, slit, false, 1.9, minW);
+                continue;
+            }
 
             if (h > 0.5) {
                 int k = hi ? 44 : 30;
@@ -2093,7 +2113,7 @@ private:
                 continue;
             }
 
-            double I = EYE_R * mix(1.0, 0.75, h * 2.0);
+            double I = (rig.maodie ? (EYE_R * 0.78) : EYE_R) * mix(1.0, 0.75, h * 2.0);
             int E = hi ? 40 : 26;
             double S = std::min(a, 1.0);
             double U = (S > 0.12) ? mix(0.3, 1.0, (S - 0.12) / 0.88) : mix(-0.5, 0.3, S / 0.12);
@@ -2116,7 +2136,7 @@ private:
                 for (const auto& pt : qA) if (pt.ok) ++okCnt;
                 if (okCnt > 5) {
                     if (rig.maodie) {
-                        // Warm amber iris ring + glossy large black pupil + bright catchlight
+                        // Subtle dark-amber iris rim + large glossy dark pupil + tiny catchlight
                         ctx.setFillStyle(pal.eye);
                         ctx.beginPath();
                         bool first = true;
@@ -2133,8 +2153,8 @@ private:
                         for (int k = 0; k < E; ++k) {
                             double f = static_cast<double>(k) / E * TAU;
                             double v = std::sin(f);
-                            pPts.push_back(W.eval(std::cos(f) * I * 0.78,
-                                                  u + I * 0.78 * (v > 0 ? U * v : -m * v)));
+                            pPts.push_back(W.eval(std::cos(f) * I * 0.80,
+                                                  u + I * 0.80 * (v > 0 ? U * v : -m * v)));
                         }
                         ctx.setFillStyle(pal.pupil);
                         ctx.beginPath();
@@ -2147,13 +2167,23 @@ private:
                         ctx.closePath();
                         ctx.fill();
 
-                        DecalPt glint = W.eval(-1.45, u + 1.9);
+                        DecalPt glint = W.eval(-1.05, u + 1.35);
                         if (glint.ok) {
-                            ctx.setFillStyle(RGBA::fromHex(0xFFFFFF, 240));
+                            ctx.setFillStyle(RGBA::fromHex(0xFFFFFF, 230));
                             ctx.beginPath();
-                            ctx.arc(glint.u, glint.v, 1.35, 0.0, TAU);
+                            ctx.arc(glint.u, glint.v, 0.98, 0.0, TAU);
                             ctx.fill();
                         }
+
+                        // Slightly guarded flat upper eyelid line for the authentic Maodie stare
+                        std::vector<DecalPt> lidPts = {
+                            W.eval(-side * I * 0.95, u + I * 0.72),
+                            W.eval(0.0, u + I * 0.86),
+                            W.eval(side * I * 0.95, u + I * 0.56)
+                        };
+                        ctx.setStrokeStyle(pal.lid);
+                        strokeDecal(ctx, lidPts, false, 1.35, minW);
+                        ctx.setStrokeStyle(pal.lid);
                     } else {
                         ctx.setFillStyle(pal.pupil);
                         ctx.beginPath();
@@ -2274,9 +2304,17 @@ private:
                 fillPoly(outer, pal.mouth);
                 fillPoly(tongue, RGBA::fromHex(0xF2878C));
                 if (p > 0.35) {
+                    // Upper pair of sharp fangs
                     for (double m : {1.0, -1.0}) {
-                        fillPoly({{m * b * 0.74, I - 0.5 * p}, {m * b * 0.34, I + 0.3 * p}, {m * b * 0.52, I - 4.2 * p}},
+                        fillPoly({{m * b * 0.74, I - 0.5 * p}, {m * b * 0.34, I + 0.3 * p}, {m * b * 0.52, I - 4.4 * p}},
                                  RGBA::fromHex(0xFFFFFF));
+                    }
+                    // Maodie iconic 4-fang hiss: add lower canine pair
+                    if (rig.maodie && p > 0.5) {
+                        for (double m : {1.0, -1.0}) {
+                            fillPoly({{m * b * 0.52, I - qA * 0.88}, {m * b * 0.24, I - qA * 0.90}, {m * b * 0.38, I - qA * 0.42}},
+                                     RGBA::fromHex(0xFFFFFF));
+                        }
                     }
                 }
                 ctx.setGlobalAlpha(baseAlpha);

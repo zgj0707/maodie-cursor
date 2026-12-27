@@ -452,10 +452,10 @@ private:
 
         // 1) Merged Cat Coat selector (4-way Segmented Control with coat swatch dots)
         addSegmentedRow(L"猫咪花色", L"Cat Coat", 32.0, 7.5, ItemKind::SegCoat, {
+            {L"耄耋", L"Maodie",   ids_.coatJianzhou, 4},
             {L"黑猫", L"Black",    ids_.coatBlack,    0},
             {L"橘猫", L"Orange",   ids_.coatOrange,   1},
             {L"三花", L"Calico",   ids_.coatCalico,   2},
-            {L"简州", L"Jianzhou", ids_.coatJianzhou, 3},
         });
 
         // 2) Merged Cat Size selector (3-way Segmented Control: 小 / 中 / 大)
@@ -875,6 +875,13 @@ private:
             c.beginPath(); c.arc(cx, cy, r, -PI * 0.5, 0.25); c.lineTo(cx, cy); c.closePath(); c.fill();
             c.setFillStyle(RGBA::fromHex(0x231F1E));
             c.beginPath(); c.arc(cx, cy, r, PI * 0.9, PI * 1.5); c.lineTo(cx, cy); c.closePath(); c.fill();
+        } else if (coatVal == 4) { // Maodie (soft sand-apricot round head + dark pupils)
+            c.setFillStyle(RGBA::fromHex(0xDDB27B));
+            c.beginPath(); c.arc(cx, cy, r, 0.0, TAU); c.fill();
+            c.setFillStyle(RGBA::fromHex(0xEFE1CB));
+            c.beginPath(); c.arc(cx, cy + 1.5, 2.2, 0.0, TAU); c.fill();
+            c.setFillStyle(RGBA::fromHex(0x16110D));
+            c.beginPath(); c.arc(cx - 1.4, cy - 0.5, 0.9, 0.0, TAU); c.arc(cx + 1.4, cy - 0.5, 0.9, 0.0, TAU); c.fill();
         } else { // Jianzhou (warm cream + grey-brown saddle)
             c.setFillStyle(RGBA::fromHex(0xF0EAE0));
             c.beginPath(); c.arc(cx, cy, r, 0.0, TAU); c.fill();

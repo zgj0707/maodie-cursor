@@ -276,31 +276,27 @@ public:
         c.restore();
     }
 
-    // Compact glowing red laser dot (center hotspot at 16,16; ~9.5 DIP halo so tab close buttons stay unobstructed)
+    // Compact glowing red laser dot (center hotspot at 16,16; clean borderless dot matching the original Cat Cursor)
     static void drawLaserDot(Canvas2D& c, double ox, double oy, double unitScale) {
         c.save();
         c.translate(ox, oy);
         c.scale(unitScale, unitScale);
         constexpr double cx = 16.0, cy = 16.0;
 
-        // Soft outer laser glow
-        c.setFillStyle(RGBA{255, 36, 36, 42});
-        c.beginPath(); c.arc(cx, cy, 6.2, 0.0, TAU); c.fill();
+        // Soft outer glow halo
+        c.setFillStyle(RGBA{255, 42, 42, 34});
+        c.beginPath(); c.arc(cx, cy, 5.8, 0.0, TAU); c.fill();
 
-        c.setFillStyle(RGBA{255, 28, 28, 92});
-        c.beginPath(); c.arc(cx, cy, 4.4, 0.0, TAU); c.fill();
+        c.setFillStyle(RGBA{255, 32, 38, 76});
+        c.beginPath(); c.arc(cx, cy, 3.8, 0.0, TAU); c.fill();
 
-        // Crisp subtle warm-white sticker ring so the dot pops on dark red/black backgrounds too
-        c.setFillStyle(RGBA::fromHex(0xFFF5F5, 220));
-        c.beginPath(); c.arc(cx, cy, 3.25, 0.0, TAU); c.fill();
+        // Pure vivid core dot without heavy sticker border
+        c.setFillStyle(RGBA::fromHex(0xFF2430));
+        c.beginPath(); c.arc(cx, cy, 2.35, 0.0, TAU); c.fill();
 
-        // Vivid laser core
-        c.setFillStyle(RGBA::fromHex(0xFF1F2A));
-        c.beginPath(); c.arc(cx, cy, 2.55, 0.0, TAU); c.fill();
-
-        // Tiny hot specular pinpoint
-        c.setFillStyle(RGBA::fromHex(0xFFD9DB));
-        c.beginPath(); c.arc(cx - 0.65, cy - 0.65, 0.92, 0.0, TAU); c.fill();
+        // Tiny bright specular pinpoint
+        c.setFillStyle(RGBA::fromHex(0xFFE5E7, 235));
+        c.beginPath(); c.arc(cx - 0.55, cy - 0.55, 0.8, 0.0, TAU); c.fill();
 
         c.restore();
     }

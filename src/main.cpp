@@ -655,7 +655,7 @@ struct App {
     cat::CatCoat coat = cat::CatCoat::Maodie;
     int sizeVal = 78; // 55, 78, 116
     int fpsCap = 0;   // 0 = auto (up to monitor Hz, adaptive 30Hz calm), 60, 30
-    cat::CursorStyle cursorStyle = cat::CursorStyle::SystemNative;
+    cat::CursorStyle cursorStyle = cat::CursorStyle::LaserDot;
     YarnMode yarnMode = YarnMode::HideOnFileDrag;
     LangMode langMode = LangMode::Auto;
     bool autoPauseFullscreen = true;
@@ -1090,7 +1090,7 @@ struct App {
             case IDM_COAT_BLACK:  coat = cat::CatCoat::Black;  savePrefs(); redrawNow = true; break;
             case IDM_COAT_ORANGE: coat = cat::CatCoat::Orange; savePrefs(); redrawNow = true; break;
             case IDM_COAT_CALICO: coat = cat::CatCoat::Calico; savePrefs(); redrawNow = true; break;
-            case IDM_COAT_JIANZHOU: coat = cat::CatCoat::Jianzhou; savePrefs(); redrawNow = true; break;
+            case IDM_COAT_JIANZHOU: coat = cat::CatCoat::Maodie; savePrefs(); redrawNow = true; break;
             case IDM_SIZE_SMALL:  sizeVal = 55;  updateSpriteSizes(); savePrefs(); redrawNow = true; break;
             case IDM_SIZE_MEDIUM: sizeVal = 78;  updateSpriteSizes(); savePrefs(); redrawNow = true; break;
             case IDM_SIZE_LARGE:  sizeVal = 116; updateSpriteSizes(); savePrefs(); redrawNow = true; break;
@@ -2181,6 +2181,7 @@ int runRenderSamples(const std::wstring& outDir) {
         {L"maodie_03_sit_front.png",   cat::CatCoat::Maodie,   cat::ClipId::Sit,      0.5,   0.0,           false},
         {L"maodie_04_walk_3q.png",     cat::CatCoat::Maodie,   cat::ClipId::Walk,     0.25, -45 * cat::DEG, false},
         {L"maodie_05_side_walk.png",   cat::CatCoat::Maodie,   cat::ClipId::Walk,     0.25, -82 * cat::DEG, false},
+        {L"maodie_06_hiss.png",        cat::CatCoat::Maodie,   cat::ClipId::Meow,     0.38,   0.0,           false},
     };
 
     for (const auto& s : samples) {
@@ -3024,7 +3025,7 @@ int runSelfTest(HINSTANCE hInst) {
             int btnY = static_cast<int>(std::lround(87.0 * app.dpiScale));
             SendMessageW(tm.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(btnX, btnY));
             SendMessageW(tm.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(btnX, btnY));
-            if (clickCount != 1 || clickedCmd != IDM_COAT_BLACK || !tm.isOpen()) trayMenuOk = false;
+            if (clickCount != 1 || clickedCmd != IDM_COAT_JIANZHOU || !tm.isOpen()) trayMenuOk = false;
             // Click EN pill in the Language row -> must fire IDM_LANG_EN and keep panel open
             int langX = static_cast<int>(std::lround(265.0 * app.dpiScale));
             int langY = static_cast<int>(std::lround(496.0 * app.dpiScale));
