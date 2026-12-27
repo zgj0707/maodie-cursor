@@ -2193,6 +2193,8 @@ int runRenderSamples(const std::wstring& outDir) {
         {L"maodie_06_hiss.png",        cat::CatCoat::Maodie,   cat::ClipId::Meow,     0.38,   0.0,           false},
         {L"maodie_07_look_left.png",   cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,    0.0,           false},
         {L"maodie_08_look_right.png",  cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,    0.0,           false},
+        {L"maodie_09_catch_reach.png", cat::CatCoat::Maodie,   cat::ClipId::Idle,     0.0,  -30 * cat::DEG,  false},
+        {L"maodie_10_catch_pounce.png",cat::CatCoat::Maodie,   cat::ClipId::PawBoth,  0.42, -25 * cat::DEG,  false},
     };
 
     for (const auto& s : samples) {
@@ -2222,6 +2224,23 @@ int runRenderSamples(const std::wstring& outDir) {
             pose.eyes.lookX = 1.0;
             pose.eyes.lookY = -0.15;
             pose.head.yaw = 0.18;
+        } else if (wcscmp(s.filename, L"maodie_09_catch_reach.png") == 0) {
+            // Stalking low lean + left paw reaching right onto the red dot cursor
+            pose.chest.y -= 2.8;
+            pose.chest.z += 2.6;
+            pose.head.y  -= 2.0;
+            pose.head.z  += 3.6;
+            pose.head.pitch += 10.0 * cat::DEG;
+            pose.head.yaw = -0.12;
+            pose.eyes.lookX = -0.65;
+            pose.eyes.lookY = -0.55;
+            pose.legFL.x = 7.5;
+            pose.legFL.z = 36.0;
+            pose.legFL.y = 4.5;
+            pose.legFL.curl = 0.35;
+        } else if (wcscmp(s.filename, L"maodie_10_catch_pounce.png") == 0) {
+            pose.eyes.lookY = -0.65;
+            pose.head.pitch += 12.0 * cat::DEG;
         }
         canvas.resetState();
         canvas.clear();
@@ -2249,6 +2268,12 @@ int runRenderSamples(const std::wstring& outDir) {
             canvas.scale(DPI, DPI);
         }
         rig.draw(canvas, pose, opts);
+
+        if (wcscmp(s.filename, L"maodie_09_catch_reach.png") == 0 ||
+            wcscmp(s.filename, L"maodie_10_catch_pounce.png") == 0) {
+            // Render the red laser dot right under the cat's reaching paws for visual inspection
+            cat::LaserCursor::drawLaserDot(canvas, 150.0 - 34.0, 190.0 - 16.0, 1.35);
+        }
 
         if (s.withYarn) {
             cat::YarnBall yb;

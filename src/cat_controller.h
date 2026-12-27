@@ -958,8 +958,77 @@ public:
             else CatClips::scream(pose, CatClips::meowAt(tq_.t), tq_.loud, kA_ ? 0.0 : tq_.clock);
         }
 
+        // Overlay hunter paw-reach (real-cat stalking & reaching toward the red dot cursor)
+        int huntPawMask = 0;
+        {
+            bool canHunt = !kA_ && !mA_.active && !j_.active && !w_.active && startleT_ <= 0.0 &&
+                           !isRestClip(KA) && !isTrick(KA) && KA != ClipId::Loading &&
+                           KA != ClipId::BigStretch && KA != ClipId::HeadShake &&
+                           KA != ClipId::GroomPaw && KA != ClipId::TailChase && KA != ClipId::PounceWiggle;
+            double ptrDist = std::hypot(N - t_.x, O - t_.z);
+            double ptrSpd = std::hypot(E.first, E.second);
+            bool activeChase = canHunt && (ptrSpd > 25.0 || ptrDist < oA_ + 62.0) && XA_ < 1.35;
+
+            if (activeChase && (ptrSpd > 45.0 || ptrDist > oA_ + 22.0)) {
+                wasChasing_ = true;
+            } else if (wasChasing_ && canHunt && ptrDist < oA_ + 20.0 && ptrSpd < 220.0 &&
+                       !pettingOrShaking && lV_ >= nextAutoCatchMs_) {
+                // Just caught up to the red dot -> instinctively pounce & tap it with a front paw!
+                wasChasing_ = false;
+                nextAutoCatchMs_ = lV_ + 1350.0;
+                double csY = std::cos(q_), snY = std::sin(q_);
+                double locX = (N - t_.x) * csY - (O - t_.z) * snY;
+                PawSide pSide = (locX > 5.0) ? PawSide::Left : (locX < -5.0 ? PawSide::Right : ((autoPawToggle_++ % 2 == 0) ? PawSide::Left : PawSide::Right));
+                queuePaw(pSide);
+            }
+
+            huntW_ += ((activeChase ? 1.0 : 0.0) - huntW_) * (1.0 - std::exp(-dt / (activeChase ? 0.08 : 0.16)));
+            if (huntW_ < 0.01) huntW_ = 0.0;
+
+            if (huntW_ > 0.04 && canHunt && nA_ == ClipId::Idle) {
+                catchPhase_ += dt * (4.2 + clamp(ptrSpd / 280.0, 0.0, 4.0));
+                double csY = std::cos(q_), snY = std::sin(q_);
+                double dxW = N - t_.x, dzW = O - t_.z;
+                double locX = dxW * csY - dzW * snY; // + = cat left
+                double locZ = dxW * snY + dzW * csY; // + = cat forward
+                double w = huntW_;
+
+                // Low stalking lean forward toward the cursor
+                pose.chest.y   += -2.8 * w;
+                pose.chest.z   +=  2.4 * w;
+                pose.head.y    += -2.2 * w;
+                pose.head.z    +=  3.4 * w;
+                pose.head.pitch += 10.0 * DEG * w;
+                pose.tail.lift  = mix(pose.tail.lift, 28.0 * DEG, w * 0.65);
+                pose.tail.wave += 0.24 * w;
+
+                // Pick leading paw based on cursor side, gently alternating when dead ahead
+                double sidePref = clamp(locX / 12.0, -1.0, 1.0);
+                double altWave = std::sin(catchPhase_);
+                double wL = w * clamp(0.55 + sidePref * 0.55 + altWave * 0.22, 0.0, 1.0);
+                double wR = w * clamp(0.55 - sidePref * 0.55 - altWave * 0.22, 0.0, 1.0);
+                double reachZ = clamp(locZ, 18.0, 39.0);
+                double reachLift = 2.8 + 3.4 * std::max(0.0, std::sin(catchPhase_ * 1.4));
+
+                if (wL > 0.18) {
+                    pose.legFL.x = mix(pose.legFL.x, clamp(locX + 3.5, 1.5, 14.0), wL);
+                    pose.legFL.z = mix(pose.legFL.z, reachZ, wL);
+                    pose.legFL.y = mix(pose.legFL.y, reachLift, wL);
+                    pose.legFL.curl = mix(pose.legFL.curl, 0.35, wL);
+                    huntPawMask |= 1;
+                }
+                if (wR > 0.18) {
+                    pose.legFR.x = mix(pose.legFR.x, clamp(locX - 3.5, -14.0, -1.5), wR);
+                    pose.legFR.z = mix(pose.legFR.z, reachZ, wR);
+                    pose.legFR.y = mix(pose.legFR.y, reachLift, wR);
+                    pose.legFR.curl = mix(pose.legFR.curl, 0.35, wR);
+                    huntPawMask |= 2;
+                }
+            }
+        }
+
         // Active hand-control leg mask (bit 0 = FL, bit 1 = FR)
-        int pawMask = 0;
+        int pawMask = huntPawMask;
         if (j_.active) pawMask = (j_.side == PawSide::Left) ? 1 : (j_.side == PawSide::Right ? 2 : 3);
         else if (mA_.active && mA_.g > 0.02) pawMask = 3;
 
@@ -1444,7 +1513,7 @@ private:
         buildGait(ClipId::Walk, gaitWalk_);
         buildGait(ClipId::Run, gaitRun_);
 
-        oA_ = CatClips::REACH_Z + 1.8;
+        oA_ = CatClips::REACH_Z - 4.0;
         hitAt_ = CatClips::PAW_HIT;
         double sp0 = clips.eval(ClipId::Loading, 0.0).spinner.phase;
         double sp1 = clips.eval(ClipId::Loading, 0.02).spinner.phase;
@@ -1797,9 +1866,13 @@ private:
         AV_.yaw += (TA * 0.8 - AV_.yaw) * K;
         AV_.ex += (NA - AV_.ex) * K;
         AV_.ey += (Cq - AV_.ey) * K;
-        i.head.yaw += AV_.yaw * N;
-        i.head.roll -= AV_.yaw * 0.12 * N;
-        double eyeW = awakeTrack ? std::max(N, 0.92) : N;
+        double headW = awakeTrack ? std::max(N, 0.82) : N;
+        i.head.yaw += AV_.yaw * headW;
+        i.head.roll -= AV_.yaw * 0.14 * headW;
+        if (awakeTrack && gA > 0.3 * oA_) {
+            i.head.pitch += clamp(-Cq * 0.25, -0.05, 0.24) * headW;
+        }
+        double eyeW = awakeTrack ? std::max(N, 0.96) : N;
         i.eyes.lookX = clamp(i.eyes.lookX + AV_.ex * eyeW, -1.0, 1.0);
         i.eyes.lookY = clamp(i.eyes.lookY + AV_.ey * eyeW, -1.0, 1.0);
     }
@@ -1963,6 +2036,9 @@ private:
     bool funAnims_ = true;
     bool pendingHissSound_ = false;
     bool edgePerch_ = false;
+    double huntW_ = 0.0, catchPhase_ = 0.0, nextAutoCatchMs_ = -1e9;
+    bool wasChasing_ = false;
+    int autoPawToggle_ = 0;
     bool idlePlayToggle_ = false;
     double perchW_ = 0.0, perchClock_ = 0.0;
     double runDur_ = 0.0, calmStillDur_ = 0.0;

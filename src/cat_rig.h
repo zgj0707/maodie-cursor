@@ -83,6 +83,10 @@ public:
             ctx.fill();
         }
 
+        if (rig.maodie && Q.mouth.open > 0.25) {
+            drawMaodiePuffFur(ctx, rig, pal);
+        }
+
         ctx.setFillStyle(pal.fur);
         marchingSquares(xA_.data(), 0.0, 1, nullptr);
         traceContours(ctx);
@@ -1992,7 +1996,7 @@ private:
         ctx.stroke();
     }
 
-    void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose& y, const CoatPalette& pal, bool) const {
+    void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose&, const CoatPalette& pal, bool) const {
         double baseAlpha = ctx.globalAlpha();
 
         auto fillDecalOval = [&](const DecalProjector& dp, double rx, double ry, int segs, RGBA col, double alphaMul) {
@@ -2021,43 +2025,6 @@ private:
         // Soft cream highlights above inner eyes (BV15puzzVEen 00:16)
         for (double side : {1.0, -1.0}) {
             fillDecalOval(makeDecal(rig, side * 0.28, 0.42, 0.6), 4.8, 3.0, 16, MAODIE_CHEST, 0.52);
-        }
-
-        // Messy puffed fur spikes when Maodie is hissing (ugly-fierce puffed silhouette from BV15puzzVEen 01:53)
-        if (y.mouth.open > 0.25) {
-            Proj2 hc = project(rig.head);
-            ctx.setFillStyle(pal.fur);
-            for (double side : {-1.0, 1.0}) {
-                // Cheek puff spikes
-                for (int k = 0; k < 3; ++k) {
-                    double baseY = hc.y - 4.0 + k * 7.5;
-                    double baseX = hc.x + side * 22.0;
-                    ctx.beginPath();
-                    ctx.moveTo(baseX - side * 5.0, baseY - 5.2);
-                    ctx.lineTo(baseX + side * (8.5 + (k == 1 ? 3.5 : 0.0)), baseY + (k - 1) * 1.8);
-                    ctx.lineTo(baseX - side * 5.0, baseY + 5.2);
-                    ctx.closePath();
-                    ctx.fill();
-                }
-                // Scruffy brow / crown tuft spikes
-                ctx.beginPath();
-                ctx.moveTo(hc.x + side * 6.0, hc.y - 16.0);
-                ctx.lineTo(hc.x + side * 14.5, hc.y - 24.5);
-                ctx.lineTo(hc.x + side * 16.0, hc.y - 13.0);
-                ctx.closePath();
-                ctx.fill();
-            }
-            // Spine hackles raised along the back
-            for (int k = 0; k < 4; ++k) {
-                double t = 0.2 + k * 0.2;
-                Proj2 sp = project(lerpV(rig.pelvis, rig.chest, t));
-                ctx.beginPath();
-                ctx.moveTo(sp.x - 4.5, sp.y - 9.0);
-                ctx.lineTo(sp.x, sp.y - 17.5);
-                ctx.lineTo(sp.x + 4.5, sp.y - 9.0);
-                ctx.closePath();
-                ctx.fill();
-            }
         }
 
         // Plump cream-apricot whisker pads & chin (softer, matching BV15puzzVEen 00:15/00:16)
@@ -2105,6 +2072,42 @@ private:
         }
 
         ctx.setGlobalAlpha(baseAlpha);
+    }
+
+    void drawMaodiePuffFur(Canvas2D& ctx, const SolvedRig& rig, const CoatPalette& pal) const {
+        // Outer puffed fur spikes rendered outside clip() for authentic ugly-fierce hiss silhouette
+        Proj2 hc = project(rig.head);
+        double baseAlpha = ctx.globalAlpha();
+        ctx.setGlobalAlpha(baseAlpha);
+        ctx.setFillStyle(pal.fur);
+        ctx.setStrokeStyle(pal.rim);
+        ctx.setLineWidth(0.95);
+
+        auto spike = [&](double bx, double by, double tx, double ty, double px, double py) {
+            ctx.beginPath();
+            ctx.moveTo(bx - px, by - py);
+            ctx.lineTo(tx, ty);
+            ctx.lineTo(bx + px, by + py);
+            ctx.closePath();
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(bx - px, by - py);
+            ctx.lineTo(tx, ty);
+            ctx.lineTo(bx + px, by + py);
+            ctx.stroke();
+        };
+
+        for (double side : {-1.0, 1.0}) {
+            // Side cheek炸毛 tufts bursting cleanly behind the round cheek silhouette
+            spike(hc.x + side * 19.0, hc.y - 4.5,  hc.x + side * 29.5, hc.y - 7.5,  0.0, 5.0);
+            spike(hc.x + side * 20.0, hc.y + 2.5,  hc.x + side * 31.5, hc.y + 2.8,  0.0, 5.2);
+            spike(hc.x + side * 18.0, hc.y + 9.0,  hc.x + side * 27.5, hc.y + 12.2, 0.0, 4.6);
+            // Crown messy tuft spikes
+            spike(hc.x + side * 9.0,  hc.y - 14.5, hc.x + side * 15.0, hc.y - 23.0, 4.4, -1.6);
+            spike(hc.x + side * 15.0, hc.y - 11.0, hc.x + side * 23.5, hc.y - 17.5, 3.8, -2.5);
+        }
+        // Center crown scruff (strictly behind the forehead, never on the nose)
+        spike(hc.x, hc.y - 16.0, hc.x + 1.0, hc.y - 24.5, 4.6, 0.0);
     }
 
     void drawFace(Canvas2D& ctx, const SolvedRig& rig, const CatPose& y, const CoatPalette& pal, double scale, bool hi) const {
