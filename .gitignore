@@ -1,0 +1,25 @@
+# Build outputs
+build/
+dist/
+*.obj
+*.res
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+
+# Local runtime state and logs
+preferences.txt
+*.log
+
+# Visual Studio / Editor
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+
+# OS files
+Thumbs.db
+Desktop.ini
