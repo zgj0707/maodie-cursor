@@ -83,8 +83,16 @@ public:
             ctx.fill();
         }
 
-        if (rig.maodie && Q.mouth.open > 0.25) {
+        if (rig.maodie && rig.hissAmt > 0.05) {
             drawMaodiePuffFur(ctx, rig, pal);
+        }
+
+        if (rig.maodie) {
+            ctx.setFillStyle(MAODIE_INK);
+            marchingSquares(xA_.data(), MAODIE_INK_ISO, 3, nullptr);
+            traceContours(ctx);
+            ctx.fill();
+            drawMaodiePawOutlines(ctx, rig, Q);
         }
 
         ctx.setFillStyle(pal.fur);
@@ -105,8 +113,9 @@ public:
             ctx.restore();
         }
 
-        drawFace(ctx, rig, Q, pal, G, hi);
         if (opts.rim) drawRim(ctx, G, rig, pal);
+        if (rig.maodie) drawMaodiePaws(ctx, rig, Q);
+        drawFace(ctx, rig, Q, pal, G, hi);
         if (opts.clipNoteAlpha > 0.01) drawClipNote(ctx, rig, Q, opts.clipNoteAlpha, opts.clipNoteToss);
 
         if (opts.fx) {
@@ -119,6 +128,10 @@ public:
             }
             if (rig.maodie && Q.fx.meow > 0.02) {
                 drawMaodieHaBubble(ctx, rig, Q.fx, opts.hasView, opts.hasView ? localView : nullptr, ctx.globalAlpha());
+                // Also render ground-slam impact lines while suppressing the duplicate "MEOW!" bubble
+                CatPose fxPose = Q;
+                fxPose.fx.meow = 0.0;
+                drawFx(ctx, fxPose, rig, +1, opts.hasView, opts.hasView ? localView : nullptr);
             } else {
                 drawFx(ctx, Q, rig, +1, opts.hasView, opts.hasView ? localView : nullptr);
             }
@@ -180,17 +193,19 @@ private:
         {255, 255, 255}, {122, 100, 82}
     };
     static constexpr CoatPalette MAODIE_PAL = {
-        RGBA::fromHex(0xDDB27B), RGBA::fromHex(0xA87542),
-        RGBA::fromHex(0xC9903B), RGBA::fromHex(0x3D2615),
-        RGBA::fromHex(0x9E3342), RGBA::fromHex(0xBA824B),
+        RGBA::fromHex(0xF2BE79), RGBA::fromHex(0x2A1C12),
+        RGBA::fromHex(0xF4ECBA), RGBA::fromHex(0x2A1C12),
+        RGBA::fromHex(0xA42E3E), RGBA::fromHex(0xC87A35),
         true, RGBA::fromHex(0x16110D), true,
-        {255, 255, 255}, {168, 117, 66}
+        {255, 255, 255}, {185, 115, 50}
     };
-    static constexpr RGBA MAODIE_CREAM     = RGBA::fromHex(0xEFE1CB);
-    static constexpr RGBA MAODIE_CHEST     = RGBA::fromHex(0xE7CBA0);
-    static constexpr RGBA MAODIE_NOSE      = RGBA::fromHex(0xD68075);
-    static constexpr RGBA MAODIE_NOSE_RIM  = RGBA::fromHex(0x944F46);
+    static constexpr RGBA MAODIE_INK       = RGBA::fromHex(0x2A1C12);
+    static constexpr RGBA MAODIE_CREAM     = RGBA::fromHex(0xFFFDF7);
+    static constexpr RGBA MAODIE_CHEST     = RGBA::fromHex(0xFAF0DF);
+    static constexpr RGBA MAODIE_NOSE      = RGBA::fromHex(0xF29B92);
+    static constexpr RGBA MAODIE_NOSE_RIM  = RGBA::fromHex(0x6B3832);
     static constexpr RGBA MAODIE_WHISKER   = RGBA::fromHex(0xF6F2EA);
+    static constexpr double MAODIE_INK_ISO = 1.95;
     static constexpr RGBA JIANZHOU_TABBY = RGBA::fromHex(0xA38B73);
     static constexpr double HEAD_SCALE = 0.8;
     static constexpr double HEAD_PULL = 0.85;
@@ -283,6 +298,8 @@ private:
         SolvedLeg legs[4]; // FL, FR, BL, BR
         Vec3 tail[TAIL_N + 1];
         double up = 0, sl = 0;
+        double hissAmt = 0.0;
+        double tailPuff = 1.0;
         int chestAt = 0;
 
         Vec3 hp(double x, double y, double z) const {
@@ -290,7 +307,8 @@ private:
                     head.y + hx.y * x + hy.y * y + hz.y * z,
                     head.z + hx.z * x + hy.z * y + hz.z * z};
         }
-        static double tailR(double i) {
+        double tailRadius(double i) const {
+            if (maodie) return 4.35 * tailPuff;
             return mix(TAIL_R0, TAIL_R1, std::pow(i / TAIL_N, 0.9));
         }
     };
@@ -311,17 +329,19 @@ private:
         double X = 41.0 - y;
         double A = -2.5 + 0.06 * y;
         if (maodie) {
-            // Round-head Maodie: low-tucked flat airplane ears blended smoothly into the round skull dome
-            G = 13.0 + (fo - fi) * 0.30;
-            X = 22.8 - y * 0.56;
-            A = -5.8 + 0.04 * y;
-            fo *= 0.68;
-            fi *= 0.68;
-            th *= 0.52;
+            // Compact inset rounded-triangular ears sitting cleanly atop the wide round-bun head
+            fo += 1.2;
+            fi += 1.2;
+            G = 13.8 + (fo - fi) * 0.42;
+            X = 29.8 - y * 0.74;
+            A = -2.0 + 0.05 * y;
+            fo *= 0.78;
+            fi *= 0.84;
+            th *= 0.74;
         }
-        const double e = 15.0, a = maodie ? 10.5 : 13.0, c = maodie ? -4.2 : -2.0;
-        double effPitch = maodie ? (ear.pitch * 0.25 + 1.32) : ear.pitch;
-        double effSplay = maodie ? (ear.splay * 0.25 + 1.18) : ear.splay;
+        const double e = 15.0, a = maodie ? 11.6 : 13.0, c = maodie ? -2.4 : -2.0;
+        double effPitch = maodie ? (ear.pitch * 0.95 + 0.05) : ear.pitch;
+        double effSplay = maodie ? (ear.splay * 0.95 + 0.16) : ear.splay;
         double h = -effPitch * J;
         double p = -effSplay * J;
         double T = G - e, R = X - a, iA = A - c;
@@ -362,6 +382,8 @@ private:
         SolvedRig res;
         res.jianzhou = (coat == CatCoat::Jianzhou);
         res.maodie = (coat == CatCoat::Maodie);
+        res.hissAmt = res.maodie ? smooth(Q.mouth.open, 0.25, 0.85) : 0.0;
+        res.tailPuff = 1.0 + 0.42 * res.hissAmt;
         RootFrame y;
         y.sq = clamp(Q.root.squash, 0.4, 2.0);
         y.kx = 1.0 / std::sqrt(y.sq);
@@ -391,6 +413,7 @@ private:
         Vec3 p{-a.x * e, 1.0 - e, -a.z * e};
         p = nrm(add(p, X, -dot(p, X)), {0, 1, 0});
         double T = clamp(1.5 + (28.0 - A) * 0.35, -2.0, 7.0);
+        if (res.maodie && res.hissAmt > 0.01) T += 15.0 * res.hissAmt;
         Vec3 R = add(lerpV(F, J, 0.5), p, T);
         double iA = 8.0 - std::min(y.pt(F).y - Q.root.y, y.pt(J).y - Q.root.y);
         y.lift = std::max(0.0, iA);
@@ -406,10 +429,10 @@ private:
             double sV = Mq * hI + z * hi;
             return {Vq * hb + sV * hqA, Jq, -Vq * hqA + sV * hb};
         };
-        double hs = res.maodie ? (HEAD_SCALE * 1.12) : HEAD_SCALE;
-        Vec3 D = y.vec(headRot(hs * (res.maodie ? 1.06 : 1.0), 0, 0));
-        Vec3 u = y.vec(headRot(0, hs, 0));
-        Vec3 k = y.vec(headRot(0, 0, hs * (res.maodie ? 0.96 : 1.0)));
+        double hs = res.maodie ? (HEAD_SCALE * 1.08) : HEAD_SCALE;
+        Vec3 D = y.vec(headRot(hs * (res.maodie ? 1.14 : 1.0), 0, 0));
+        Vec3 u = y.vec(headRot(0, hs * (res.maodie ? 0.91 : 1.0), 0));
+        Vec3 k = y.vec(headRot(0, 0, hs * (res.maodie ? 0.95 : 1.0)));
         Vec3 f = y.pt(lerpV(J, {W.x, W.y, W.z}, HEAD_PULL));
         double BA = std::sqrt((D.y * SKULL[0]) * (D.y * SKULL[0]) +
                               (u.y * SKULL[1]) * (u.y * SKULL[1]) +
@@ -475,7 +498,7 @@ private:
         double NA = Q.root.y;
         double Cq = clamp(O.ground, 0.0, 1.0);
         if (Cq > 0.0) {
-            res.tail[0].y = std::max(res.tail[0].y, mix(res.tail[0].y, NA + SolvedRig::tailR(0), Cq));
+            res.tail[0].y = std::max(res.tail[0].y, mix(res.tail[0].y, NA + res.tailRadius(0), Cq));
         }
         double sA = 0.0;
         double dAx = 0.0, dAz = 1.0;
@@ -498,7 +521,7 @@ private:
             tx = nrm(add(tx, MA, -dot(tx, MA)));
             Vec3 cV = res.tail[i - 1];
             Vec3 UV = add(cV, MA, aA);
-            double dV = NA + SolvedRig::tailR(i);
+            double dV = NA + res.tailRadius(i);
             if (Cq > 0.0 && UV.y < dV) {
                 Vec3 GV = UV, FV = tx;
                 double KV = std::min(1.0, (dV - UV.y) / aA);
@@ -628,9 +651,10 @@ private:
         double S = mix(14.6, 16.4, G) * qA;
         double U = mix(10.6, 12.6, G);
         int m = hi ? 10 : 5, D = hi ? 8 : 3;
+        double bodyPuff = rig.maodie ? (1.0 + 0.10 * rig.hissAmt) : 1.0;
         for (int N = 0; N <= m; ++N) {
             double O = static_cast<double>(N) / m;
-            double H = (1 - O) * (1 - O) * I + 2 * O * (1 - O) * E + O * O * S;
+            double H = ((1 - O) * (1 - O) * I + 2 * O * (1 - O) * E + O * O * S) * bodyPuff;
             pushSphere(PART_BODY, bez(rig.pelvis, rig.mid, rig.chest, O), H, true, X);
         }
         for (int N = 1; N <= D; ++N) {
@@ -675,7 +699,7 @@ private:
         // Tail
         b = ellCount_;
         for (int N = 0; N <= TAIL_N; ++N) {
-            pushSphere(PART_TAIL, rig.tail[N], SolvedRig::tailR(N), false, 0.0);
+            pushSphere(PART_TAIL, rig.tail[N], rig.tailRadius(N), false, 0.0);
             if (hi && N < TAIL_N) {
                 Vec3 O = rig.tail[std::max(0, N - 1)];
                 Vec3 H = rig.tail[N];
@@ -684,7 +708,7 @@ private:
                 pushSphere(PART_TAIL, {(9 * (H.x + aA.x) - O.x - MA.x) / 16.0,
                                        (9 * (H.y + aA.y) - O.y - MA.y) / 16.0,
                                        (9 * (H.z + aA.z) - O.z - MA.z) / 16.0},
-                           SolvedRig::tailR(N + 0.5), false, 0.0);
+                           rig.tailRadius(N + 0.5), false, 0.0);
             }
         }
         parts_.push_back({PART_TAIL, b, ellCount_ - 1, 1});
@@ -693,10 +717,10 @@ private:
         b = ellCount_;
         pushAxisEll(PART_SKULL, rig.head, rig.hx, rig.hy, rig.hz, SKULL[0], SKULL[1], SKULL[2]);
         if (rig.maodie) {
-            // Chubby rounded cheeks for the iconic Maodie "round bun head"
+            // Chubby rounded cheeks for the wide round-bun head with a smoothly curved chin
             for (double side : {1.0, -1.0}) {
-                pushAxisEll(PART_SKULL, rig.hp(side * 12.2, -5.8, 7.6),
-                            rig.hx, rig.hy, rig.hz, 15.2, 13.0, 13.2);
+                pushAxisEll(PART_SKULL, rig.hp(side * 12.4, -2.8, 6.2),
+                            rig.hx, rig.hy, rig.hz, 13.4, 10.2, 11.4);
             }
         }
         parts_.push_back({PART_SKULL, b, ellCount_ - 1, 2});
@@ -1138,7 +1162,7 @@ private:
     }
 
     void drawRim(Canvas2D& ctx, double Q, const SolvedRig& rig, const CoatPalette& pal) {
-        double F = std::max(0.85, 1.0 / Q);
+        double F = rig.maodie ? std::max(1.45, 1.6 / Q) : std::max(0.85, 1.0 / Q);
         ctx.setFillStyle(pal.rim);
         ctx.beginPath();
 
@@ -1365,7 +1389,7 @@ private:
             {-0.02, 1.5, 1.9}, {0.24, 1.95, 2.1}, {0.49, 1.5, 2.1}, {0.74, 1.95, 2.1}, {0.98, 1.45, 1.9}
         };
         for (const auto& sb : spineBands) {
-            double m = sb[0], D = sb[1], u = sb[2];
+            double m = sb[0], D = sb[1], u = rig.maodie ? (sb[2] * 1.18) : sb[2];
             Vec3 k = bez(rig.pelvis, rig.mid, rig.chest, m);
             double f = (1 - m) * (1 - m) * h + 2 * m * (1 - m) * p + m * m * T;
             drawStripeBand(ctx, ringFn(k, bezTan(rig.pelvis, rig.mid, rig.chest, clamp(m, 0.0, 1.0)), rig.back, f, D), u, X, 4.0);
@@ -1380,9 +1404,16 @@ private:
                    D.knee.z * 1.7 - (D.hip.z + D.paw.z) * 0.35};
             double v = D.front ? 7.4 : mix(8.6, 12.0, a);
             double BA = D.front ? 6.4 : mix(7.2, 9.5, a);
-            for (double uA : {0.56, 0.86}) {
-                double rad = (1 - uA) * (1 - uA) * v + 2 * uA * (1 - uA) * BA + uA * uA * 5.1;
-                drawStripeBand(ctx, ringFn(bez(u, f, D.paw, uA), bezTan(u, f, D.paw, uA), k, rad, 1.35), 1.35, 10, 2.5);
+            if (rig.maodie) {
+                for (double uA : {0.30, 0.55, 0.77}) {
+                    double rad = (1 - uA) * (1 - uA) * v + 2 * uA * (1 - uA) * BA + uA * uA * 5.1;
+                    drawStripeBand(ctx, ringFn(bez(u, f, D.paw, uA), bezTan(u, f, D.paw, uA), k, rad, 1.38), 1.42, 10, 2.5);
+                }
+            } else {
+                for (double uA : {0.56, 0.86}) {
+                    double rad = (1 - uA) * (1 - uA) * v + 2 * uA * (1 - uA) * BA + uA * uA * 5.1;
+                    drawStripeBand(ctx, ringFn(bez(u, f, D.paw, uA), bezTan(u, f, D.paw, uA), k, rad, 1.35), 1.35, 10, 2.5);
+                }
             }
         }
 
@@ -1390,7 +1421,7 @@ private:
             int D = static_cast<int>(std::floor(m));
             Vec3 u = lerpV(rig.tail[D], rig.tail[D + 1], m - D);
             Vec3 k = nrm(sub(rig.tail[D + 1], rig.tail[D]), {0, 1, 0});
-            drawStripeBand(ctx, ringFn(u, k, {0, SE, CE}, SolvedRig::tailR(m), 1.75), 1.25, 10, 2.0, false);
+            drawStripeBand(ctx, ringFn(u, k, {0, SE, CE}, rig.tailRadius(m), 1.75), 1.25, 10, 2.0, false);
         }
         ctx.fill();
 
@@ -1402,7 +1433,7 @@ private:
                 int k = std::min(TAIL_N - 1, static_cast<int>(std::floor(u)));
                 Proj2 f = project(lerpV(rig.tail[k], rig.tail[k + 1], u - k));
                 ctx.moveTo(f.x + 3.2, f.y);
-                ctx.arc(f.x, f.y, SolvedRig::tailR(u) + 0.9, 0.0, TAU);
+                ctx.arc(f.x, f.y, rig.tailRadius(u) + 0.9, 0.0, TAU);
             }
             ctx.fill();
         }
@@ -1431,15 +1462,15 @@ private:
         double S = 1.0 - clamp(y.spinner.alpha, 0.0, 1.0);
         double U = ctx.globalAlpha();
         if (rig.maodie) {
-            // Softer, subtler forehead tabby markings matching BV15puzzVEen 00:16
-            ctx.setGlobalAlpha(U * 0.56);
+            // Crisp forward cheek stripes + crown tabby stripes
+            ctx.setGlobalAlpha(U * 0.95);
             ctx.beginPath();
             for (double m : {1.0, -1.0}) {
-                headStripe(m * 0.96, 0.02, m * 1.48, -0.22, 0.95, 8);
-                headStripe(m * 0.92, -0.40, m * 1.38, -0.88, 0.90, 8);
-                headStripe(m * 0.34, 1.88, m * 0.44, 2.55, 0.95, 10);
+                headStripe(m * 0.72, -0.02, m * 1.24, -0.12, 1.35, 8);
+                headStripe(m * 0.74, -0.24, m * 1.22, -0.40, 1.30, 8);
+                headStripe(m * 0.34, 1.85, m * 0.44, 2.68, 1.45, 10);
             }
-            headStripe(0.0, 1.82, 0.0, 2.65, 1.05, 10);
+            headStripe(0.0, 1.78, 0.0, 2.82, 1.60, 10);
             ctx.fill();
             ctx.setGlobalAlpha(U);
         } else {
@@ -1455,11 +1486,12 @@ private:
 
         if (S > 0.01) {
             if (rig.maodie) {
-                ctx.setGlobalAlpha(U * S * 0.42);
+                // Compact, punchy 3 forehead stripes right above the angry V-brows
+                ctx.setGlobalAlpha(U * S * 0.95);
                 ctx.beginPath();
-                headStripe(0.0, 0.68, 0.0, 1.48, 1.05, 10);
+                headStripe(0.0, 0.44, 0.0, 1.12, 1.65, 10);
                 for (double m : {1.0, -1.0}) {
-                    headStripe(m * 0.28, 0.72, m * 0.34, 1.40, 0.95, 10);
+                    headStripe(m * 0.26, 0.46, m * 0.34, 1.18, 1.50, 10);
                 }
                 ctx.fill();
                 ctx.setGlobalAlpha(U);
@@ -1748,7 +1780,7 @@ private:
             };
             auto tailVisibleAt = [&](double u, Proj2& outP, double& outR) -> bool {
                 outP = project(sampleTail(u));
-                outR = SolvedRig::tailR(u);
+                outR = rig.tailRadius(u);
                 if (checkHeadSplit) {
                     bool isFront = (outP.depth > headEF.depth);
                     if (isFront != onlyFrontOfHead) return false;
@@ -1999,89 +2031,149 @@ private:
     void drawMaodieDetails(Canvas2D& ctx, const SolvedRig& rig, const CatPose&, const CoatPalette& pal, bool) const {
         double baseAlpha = ctx.globalAlpha();
 
-        auto fillDecalOval = [&](const DecalProjector& dp, double rx, double ry, int segs, RGBA col, double alphaMul) {
-            DecalPt c = dp.eval(0, 0);
-            double vis = smooth(c.f, 0.04, 0.24);
-            if (vis <= 0.01) return;
-            std::vector<DecalPt> pts;
-            pts.reserve(segs);
-            for (int i = 0; i < segs; ++i) {
-                double a = static_cast<double>(i) / segs * TAU;
-                DecalPt pt = dp.eval(std::cos(a) * rx, std::sin(a) * ry);
-                if (pt.ok) pts.push_back(pt);
-            }
-            if (pts.size() < 4) return;
-            ctx.setGlobalAlpha(baseAlpha * vis * alphaMul);
-            ctx.setFillStyle(col);
-            ctx.beginPath();
-            for (size_t i = 0; i < pts.size(); ++i) {
-                if (i == 0) ctx.moveTo(pts[i].u, pts[i].v);
-                else ctx.lineTo(pts[i].u, pts[i].v);
-            }
-            ctx.closePath();
-            ctx.fill();
-        };
-
-        // Soft cream highlights above inner eyes (BV15puzzVEen 00:16)
-        for (double side : {1.0, -1.0}) {
-            fillDecalOval(makeDecal(rig, side * 0.28, 0.42, 0.6), 4.8, 3.0, 16, MAODIE_CHEST, 0.52);
-        }
-
-        // Plump cream-apricot whisker pads & chin (softer, matching BV15puzzVEen 00:15/00:16)
-        fillDecalOval(makeDecal(rig, 0.0, -0.34, 0.7), 11.2, 6.4, 22, MAODIE_CHEST, 0.80);
-        for (double side : {1.0, -1.0}) {
-            fillDecalOval(makeDecal(rig, side * 0.31, -0.26, 0.8), 7.8, 5.2, 20, MAODIE_CREAM, 0.88);
-        }
-        fillDecalOval(makeDecal(rig, 0.0, -0.50, 0.7), 6.2, 3.9, 16, MAODIE_CREAM, 0.84);
-
-        // Soft chest cream fluff with gentle ginger necklace bands
+        // Soft chest cream fluff with gentle ginger necklace bands (muzzle & 3-toe paws are drawn outside clip)
         Vec3 chestFront = add(rig.chest, rig.F.dir({0.0, -5.0, 10.8}));
         Proj2 cp = project(chestFront);
         if (depthAt(cp.x, cp.y, 1 << PART_BODY) <= cp.depth + 8.0) {
-            ctx.setGlobalAlpha(baseAlpha * 0.42);
-            ctx.setFillStyle(MAODIE_CREAM);
+            ctx.setGlobalAlpha(baseAlpha * 0.40);
+            ctx.setFillStyle(MAODIE_CHEST);
             ctx.beginPath();
-            ctx.ellipse(cp.x, cp.y + 4.5, 8.2, 9.8, 0.0, 0.0, TAU);
+            ctx.ellipse(cp.x, cp.y + 4.5, 7.4, 8.4, 0.0, 0.0, TAU);
             ctx.fill();
-            ctx.setGlobalAlpha(baseAlpha * 0.36);
+            ctx.setGlobalAlpha(baseAlpha * 0.34);
             ctx.setStrokeStyle(pal.stripe);
-            ctx.setLineWidth(1.8);
+            ctx.setLineWidth(1.65);
             ctx.beginPath();
-            ctx.arc(cp.x, cp.y - 4.0, 8.0, 0.45, PI - 0.45);
+            ctx.arc(cp.x, cp.y - 3.8, 7.4, 0.45, PI - 0.45);
             ctx.stroke();
-        }
-
-        // Soft pale cream toes/paws (subtle, not stark white boots)
-        ctx.setGlobalAlpha(baseAlpha * 0.88);
-        ctx.setFillStyle(MAODIE_CHEST);
-        for (int idx = 0; idx < 4; ++idx) {
-            const auto& lg = rig.legs[idx];
-            int legMask = (1 << (idx + 1));
-            Proj2 pp = project(lg.paw);
-            Proj2 fp = project(lg.foot);
-            if (depthAt(fp.x, fp.y, legMask) <= fp.depth + 3.0) {
-                ctx.beginPath();
-                ctx.arc(fp.x, fp.y, 5.1, 0.0, TAU);
-                ctx.fill();
-            }
-            if (depthAt(pp.x, pp.y, legMask) <= pp.depth + 3.0) {
-                ctx.beginPath();
-                ctx.arc(pp.x, pp.y, 4.8, 0.0, TAU);
-                ctx.fill();
-            }
         }
 
         ctx.setGlobalAlpha(baseAlpha);
     }
 
+    struct MaodiePawGeom {
+        double toeVis = 0.0;
+        Vec3 heel{};
+        Vec3 toes[3]{};
+        double toeR[3]{3.4, 3.6, 3.4};
+        double heelR = 4.5;
+    };
+
+    static MaodiePawGeom computeMaodiePaw(const SolvedRig& rig, const CatPose& Q, int idx) {
+        const auto& lg = rig.legs[idx];
+        MaodiePawGeom g;
+        g.toeVis = 1.0 - smooth(Q.leg(idx).curl, 0.45, 0.85);
+        Vec3 fwdW = nrm(rig.F.dir(lg.dir), {0, 0, 1});
+        Vec3 sideW = nrm(cross({0, 1, 0}, fwdW), {1, 0, 0});
+        g.heel = lerpV(lg.foot, lg.paw, 0.28);
+        g.toes[0] = add(add(lg.foot, fwdW, 1.5 * g.toeVis), sideW, -4.0 * g.toeVis);
+        g.toes[1] = add(lg.foot, fwdW, 3.6 * g.toeVis);
+        g.toes[2] = add(add(lg.foot, fwdW, 1.5 * g.toeVis), sideW,  4.0 * g.toeVis);
+        return g;
+    }
+
+    void drawMaodiePawOutlines(Canvas2D& ctx, const SolvedRig& rig, const CatPose& Q) const {
+        ctx.setFillStyle(MAODIE_INK);
+        ctx.beginPath();
+        for (int idx = 0; idx < 4; ++idx) {
+            MaodiePawGeom g = computeMaodiePaw(rig, Q, idx);
+            if (g.toeVis <= 0.05) continue;
+            for (int t = 0; t < 3; ++t) {
+                Proj2 tp = project(g.toes[t]);
+                double r = g.toeR[t] + MAODIE_INK_ISO;
+                ctx.moveTo(tp.x + r, tp.y);
+                ctx.arc(tp.x, tp.y, r, 0.0, TAU);
+            }
+            Proj2 hp = project(g.heel);
+            double hr = g.heelR + MAODIE_INK_ISO;
+            ctx.moveTo(hp.x + hr, hp.y);
+            ctx.arc(hp.x, hp.y, hr, 0.0, TAU);
+        }
+        ctx.fill();
+    }
+
+    void drawMaodiePaws(Canvas2D& ctx, const SolvedRig& rig, const CatPose& Q) const {
+        int order[4] = {0, 1, 2, 3};
+        double depths[4];
+        for (int i = 0; i < 4; ++i) depths[i] = project(rig.legs[i].foot).depth;
+        std::sort(order, order + 4, [&](int a, int b) { return depths[a] < depths[b]; });
+
+        for (int k = 0; k < 4; ++k) {
+            int idx = order[k];
+            const auto& lg = rig.legs[idx];
+            int legMask = (1 << (idx + 1));
+            Proj2 fp = project(lg.foot);
+            if (depthAt(fp.x, fp.y, legMask) > fp.depth + 2.8) continue;
+
+            MaodiePawGeom g = computeMaodiePaw(rig, Q, idx);
+            if (g.toeVis <= 0.05) {
+                ctx.setFillStyle(MAODIE_CREAM);
+                ctx.beginPath();
+                ctx.arc(fp.x, fp.y, 4.4, 0.0, TAU);
+                ctx.fill();
+                continue;
+            }
+
+            Proj2 tp[3];
+            bool toeOk[3];
+            for (int t = 0; t < 3; ++t) {
+                tp[t] = project(g.toes[t]);
+                toeOk[t] = (depthAt(tp[t].x, tp[t].y, legMask) <= tp[t].depth + 2.8);
+            }
+            Proj2 hp = project(g.heel);
+
+            // Outer dark cartoon ink outline for foreground paws
+            ctx.setFillStyle(MAODIE_INK);
+            ctx.beginPath();
+            for (int t = 0; t < 3; ++t) {
+                if (!toeOk[t]) continue;
+                double r = g.toeR[t] + 1.7;
+                ctx.moveTo(tp[t].x + r, tp[t].y);
+                ctx.arc(tp[t].x, tp[t].y, r, 0.0, TAU);
+            }
+            ctx.fill();
+
+            // Pure cream-white toe puffs + heel base (covers top interior ink arc cleanly)
+            ctx.setFillStyle(MAODIE_CREAM);
+            ctx.beginPath();
+            for (int t = 0; t < 3; ++t) {
+                if (!toeOk[t]) continue;
+                ctx.moveTo(tp[t].x + g.toeR[t], tp[t].y);
+                ctx.arc(tp[t].x, tp[t].y, g.toeR[t], 0.0, TAU);
+            }
+            ctx.moveTo(hp.x + g.heelR, hp.y);
+            ctx.arc(hp.x, hp.y, g.heelR, 0.0, TAU);
+            ctx.fill();
+
+            // Crisp toe-divider crease ticks in the valleys between toes
+            ctx.setStrokeStyle(MAODIE_INK);
+            ctx.setLineWidth(1.15);
+            ctx.beginPath();
+            for (int pair = 0; pair < 2; ++pair) {
+                if (!toeOk[pair] || !toeOk[pair + 1]) continue;
+                double vx = 0.5 * (tp[pair].x + tp[pair + 1].x);
+                double vy = 0.5 * (tp[pair].y + tp[pair + 1].y);
+                double ux = vx - hp.x, uy = vy - hp.y;
+                double ul = std::hypot(ux, uy);
+                if (ul < 1e-4) continue;
+                ux /= ul; uy /= ul;
+                ctx.moveTo(vx - ux * 0.5, vy - uy * 0.5);
+                ctx.lineTo(vx + ux * 1.9, vy + uy * 1.9);
+            }
+            ctx.stroke();
+        }
+    }
+
     void drawMaodiePuffFur(Canvas2D& ctx, const SolvedRig& rig, const CoatPalette& pal) const {
-        // Outer puffed fur spikes rendered outside clip() for authentic ugly-fierce hiss silhouette
+        double h = rig.hissAmt;
+        if (h <= 0.05) return;
+        // Full-body puffed fur spikes (head + arched back spine + bottle-brush tail)
         Proj2 hc = project(rig.head);
         double baseAlpha = ctx.globalAlpha();
         ctx.setGlobalAlpha(baseAlpha);
         ctx.setFillStyle(pal.fur);
-        ctx.setStrokeStyle(pal.rim);
-        ctx.setLineWidth(0.95);
+        ctx.setStrokeStyle(MAODIE_INK);
+        ctx.setLineWidth(1.85);
 
         auto spike = [&](double bx, double by, double tx, double ty, double px, double py) {
             ctx.beginPath();
@@ -2097,17 +2189,59 @@ private:
             ctx.stroke();
         };
 
+        // 1) Head cheek & crown puffed spikes (anchored snugly inside the round head silhouette)
         for (double side : {-1.0, 1.0}) {
-            // Side cheek炸毛 tufts bursting cleanly behind the round cheek silhouette
-            spike(hc.x + side * 19.0, hc.y - 4.5,  hc.x + side * 29.5, hc.y - 7.5,  0.0, 5.0);
-            spike(hc.x + side * 20.0, hc.y + 2.5,  hc.x + side * 31.5, hc.y + 2.8,  0.0, 5.2);
-            spike(hc.x + side * 18.0, hc.y + 9.0,  hc.x + side * 27.5, hc.y + 12.2, 0.0, 4.6);
-            // Crown messy tuft spikes
-            spike(hc.x + side * 9.0,  hc.y - 14.5, hc.x + side * 15.0, hc.y - 23.0, 4.4, -1.6);
-            spike(hc.x + side * 15.0, hc.y - 11.0, hc.x + side * 23.5, hc.y - 17.5, 3.8, -2.5);
+            spike(hc.x + side * 16.5, hc.y - 6.0,  hc.x + side * (16.5 + 11.2 * h), hc.y - 6.0 - 3.4 * h,  0.0, 4.4);
+            spike(hc.x + side * 17.8, hc.y - 0.5,  hc.x + side * (17.8 + 12.2 * h), hc.y - 0.5 - 0.4 * h,  0.0, 4.8);
+            spike(hc.x + side * 17.2, hc.y + 5.0,  hc.x + side * (17.2 + 11.5 * h), hc.y + 5.0 + 1.8 * h,  0.0, 4.6);
+            spike(hc.x + side * 15.5, hc.y + 10.0, hc.x + side * (15.5 + 9.5 * h),  hc.y + 10.0 + 3.8 * h, 0.0, 4.1);
+            spike(hc.x + side * 8.0,  hc.y - 12.8, hc.x + side * (8.0 + 6.0 * h),   hc.y - 12.8 - 9.2 * h, 4.2, -1.5);
+            spike(hc.x + side * 13.8, hc.y - 10.0, hc.x + side * (13.8 + 8.6 * h),  hc.y - 10.0 - 7.4 * h, 3.8, -2.3);
         }
-        // Center crown scruff (strictly behind the forehead, never on the nose)
-        spike(hc.x, hc.y - 16.0, hc.x + 1.0, hc.y - 24.5, 4.6, 0.0);
+        spike(hc.x, hc.y - 13.8, hc.x + 0.8 * h, hc.y - 13.8 - 9.8 * h, 4.6, 0.0);
+
+        // 2) Exaggerated arched-back spine spikes along bez(pelvis, mid, chest, u)
+        static constexpr double backUs[5] = {0.14, 0.32, 0.50, 0.68, 0.86};
+        static constexpr double backLens[5] = {9.5, 11.2, 12.4, 11.0, 9.2};
+        for (int bi = 0; bi < 5; ++bi) {
+            double u = backUs[bi];
+            Vec3 pt = bez(rig.pelvis, rig.mid, rig.chest, u);
+            Proj2 bp = project(pt);
+            Proj2 bnRaw = project(add(pt, rig.back, 1.0));
+            double bx = bnRaw.x - bp.x, by = bnRaw.y - bp.y;
+            double bl = std::hypot(bx, by);
+            if (bl < 1e-4) { bx = 0.0; by = -1.0; }
+            else { bx /= bl; by /= bl; }
+            double px = -by * 4.2, py = bx * 4.2;
+            double baseOff = 13.2 * (1.0 + 0.10 * h);
+            double sx = bp.x + bx * baseOff;
+            double sy = bp.y + by * baseOff;
+            double tipLen = backLens[bi] * h;
+            spike(sx, sy, sx + bx * tipLen, sy + by * tipLen, px, py);
+        }
+
+        // 3) Bottle-brush tail spikes along puffed uniform tail
+        static constexpr int tailIdx[5] = {3, 5, 7, 9, 11};
+        static constexpr double tailLens[5] = {5.8, 6.8, 7.6, 7.0, 5.6};
+        double tr = rig.tailRadius(0) * 0.90;
+        for (int ti = 0; ti < 5; ++ti) {
+            int i = tailIdx[ti];
+            Proj2 pPrev = project(rig.tail[i - 1]);
+            Proj2 pCur  = project(rig.tail[i]);
+            Proj2 pNext = project(rig.tail[i + 1]);
+            double tx = pNext.x - pPrev.x, ty = pNext.y - pPrev.y;
+            double tl = std::hypot(tx, ty);
+            if (tl < 1e-4) continue;
+            tx /= tl; ty /= tl;
+            double nx = -ty, ny = tx;
+            double sLen = tailLens[ti] * h;
+            for (double side : {-1.0, 1.0}) {
+                double bx = pCur.x + nx * side * tr;
+                double by = pCur.y + ny * side * tr;
+                double px = tx * 3.0, py = ty * 3.0;
+                spike(bx, by, bx + (nx * side * sLen) + tx * 1.4, by + (ny * side * sLen) + ty * 1.4, px, py);
+            }
+        }
     }
 
     void drawFace(Canvas2D& ctx, const SolvedRig& rig, const CatPose& y, const CoatPalette& pal, double scale, bool hi) const {
@@ -2118,9 +2252,44 @@ private:
         double c = clamp(G.happy, 0.0, 1.0);
         double h = clamp(G.dizzy, 0.0, 1.0);
 
+        // Pure plump cream-white ω double-puff muzzle (drawn before eyes & mouth for crisp layering)
+        if (rig.maodie) {
+            auto muzzleDec = makeDecal(rig, 0.0, -0.22, 0.90);
+            double mVis = smooth(muzzleDec.eval(0, 0).f, 0.14, 0.30);
+            if (mVis > 0.01 && y.mouth.open <= 0.35) {
+                auto fillMuzzleOval = [&](double cx, double cy, double rx, double ry, int segs, RGBA col) {
+                    std::vector<DecalPt> pts;
+                    pts.reserve(segs);
+                    for (int i = 0; i < segs; ++i) {
+                        double ang = static_cast<double>(i) / segs * TAU;
+                        DecalPt pt = muzzleDec.eval(cx + std::cos(ang) * rx, cy + std::sin(ang) * ry);
+                        if (pt.ok) pts.push_back(pt);
+                    }
+                    if (pts.size() < 4) return;
+                    ctx.setFillStyle(col);
+                    ctx.beginPath();
+                    for (size_t i = 0; i < pts.size(); ++i) {
+                        if (i == 0) ctx.moveTo(pts[i].u, pts[i].v);
+                        else ctx.lineTo(pts[i].u, pts[i].v);
+                    }
+                    ctx.closePath();
+                    ctx.fill();
+                };
+                ctx.setGlobalAlpha(baseAlpha * mVis);
+                // Pass 1: subtle lower/outer ω ink contour
+                fillMuzzleOval(-4.9, -1.15, 5.9 + 0.95, 4.6 + 0.95, 22, MAODIE_INK);
+                fillMuzzleOval( 4.9, -1.15, 5.9 + 0.95, 4.6 + 0.95, 22, MAODIE_INK);
+                // Pass 2: pure cream-white double puffs + upper center bridge
+                fillMuzzleOval(-4.9, -1.0, 5.9, 4.6, 22, MAODIE_CREAM);
+                fillMuzzleOval( 4.9, -1.0, 5.9, 4.6, 22, MAODIE_CREAM);
+                fillMuzzleOval( 0.0,  0.4, 4.2, 2.6, 18, MAODIE_CREAM);
+                ctx.setGlobalAlpha(baseAlpha);
+            }
+        }
+
         for (double side : {1.0, -1.0}) {
-            double eyeAz = rig.maodie ? (EYE_AZ * 1.04) : EYE_AZ;
-            double eyeEl = rig.maodie ? (EYE_EL + 0.03) : EYE_EL;
+            double eyeAz = rig.maodie ? (EYE_AZ * 1.08) : EYE_AZ;
+            double eyeEl = rig.maodie ? (EYE_EL + 0.04) : EYE_EL;
             auto W = makeDecal(rig, side * eyeAz + clamp(G.lookX, -1.0, 1.0) * 0.09,
                                eyeEl + clamp(G.lookY, -1.0, 1.0) * 0.09);
             double b = smooth(W.eval(0, 0).f, 0.08, 0.26);
@@ -2131,20 +2300,20 @@ private:
             bool maodieHiss = rig.maodie && (y.mouth.open > 0.25);
             ctx.setStrokeStyle((h > 0.5 || i > 0.5 || maodieHiss) ? pal.lid : pal.eye);
 
-            // Maodie iconic fierce ugly-hisssquinted slanted eyes + brow wrinkles (BV15puzzVEen 01:53)
+            // Maodie iconic fierce chevron squinted hiss eyes + clean angry brow wrinkle
             if (maodieHiss) {
+                ctx.setStrokeStyle(MAODIE_INK);
                 std::vector<DecalPt> slit = {
-                    W.eval(-side * 5.0, 2.2),
-                    W.eval(-side * 0.5, -1.2),
-                    W.eval(side * 4.4, -0.3)
+                    W.eval(side * 4.4, 3.2),
+                    W.eval(-side * 3.8, 0.5),
+                    W.eval(side * 3.6, -1.6)
                 };
-                strokeDecal(ctx, slit, false, 2.25, minW);
-                // Angry scrunch brow wrinkle right above the squinted eye
+                strokeDecal(ctx, slit, false, 2.1, minW);
                 std::vector<DecalPt> brow = {
-                    W.eval(-side * 4.2, 5.2),
-                    W.eval(side * 1.4, 2.2)
+                    W.eval(-side * 3.8, 3.6),
+                    W.eval(side * 2.8, 5.4)
                 };
-                strokeDecal(ctx, brow, false, 1.35, minW);
+                strokeDecal(ctx, brow, false, 1.25, minW);
                 continue;
             }
 
@@ -2163,7 +2332,7 @@ private:
                 continue;
             }
 
-            double I = (rig.maodie ? (EYE_R * 0.78) : EYE_R) * mix(1.0, 0.75, h * 2.0);
+            double I = (rig.maodie ? (EYE_R * 1.12) : EYE_R) * mix(1.0, 0.75, h * 2.0);
             int E = hi ? 40 : 26;
             double S = std::min(a, 1.0);
             double U = (S > 0.12) ? mix(0.3, 1.0, (S - 0.12) / 0.88) : mix(-0.5, 0.3, S / 0.12);
@@ -2173,20 +2342,28 @@ private:
             U = mix(U, 0.62, c);
             m = mix(m, 0.62, c);
             double u = mix(mix(1.2, 0.0, S), -2.0, c);
+            double stretchX = rig.maodie ? 1.08 : mix(1.0, 1.04, std::max(c, 1.0 - S));
+            double grump = rig.maodie ? ((1.0 - c) * smooth(S, 0.25, 0.65)) : 0.0;
+            auto browY = [&](double lx) {
+                return u + I * (0.28 + 0.36 * ((lx * side) / (I * 1.08)));
+            };
             qA.reserve(E);
-            double stretchX = mix(1.0, 1.04, std::max(c, 1.0 - S));
             for (int k = 0; k < E; ++k) {
                 double f = static_cast<double>(k) / E * TAU;
                 double v = std::sin(f);
-                qA.push_back(W.eval(std::cos(f) * I * stretchX,
-                                    u + I * ((v > 0 ? U * v : -m * v) - (v > 0 ? D * std::cos(f) * v : 0.0))));
+                double lx = std::cos(f) * I * stretchX;
+                double ly = u + I * ((v > 0 ? U * v : -m * v) - (v > 0 ? D * std::cos(f) * v : 0.0));
+                if (rig.maodie && grump > 0.0) {
+                    ly = mix(ly, std::min(ly, browY(lx)), grump);
+                }
+                qA.push_back(W.eval(lx, ly));
             }
             if (pal.hasPupil && i <= 0.5) {
                 int okCnt = 0;
                 for (const auto& pt : qA) if (pt.ok) ++okCnt;
                 if (okCnt > 5) {
                     if (rig.maodie) {
-                        // Subtle dark-amber iris rim + large glossy dark pupil + tiny catchlight
+                        // Soft luminous pale-yellow iris fill
                         ctx.setFillStyle(pal.eye);
                         ctx.beginPath();
                         bool first = true;
@@ -2198,16 +2375,31 @@ private:
                         ctx.closePath();
                         ctx.fill();
 
-                        // Real-time gaze tracking toward the red dot cursor
-                        double pxOff = clamp(G.lookX, -1.0, 1.0) * 1.75;
-                        double pyOff = clamp(G.lookY, -1.0, 1.0) * 1.15;
+                        // Large glossy dark tracking pupil nestled snugly under the brow and clamped inside the eye oval
+                        double pxOff = clamp(G.lookX, -1.0, 1.0) * 1.65;
+                        double pRad = I * 0.54;
+                        double maxPy = browY(pxOff) - pRad * 0.45;
+                        double pyOff = std::min(u + clamp(G.lookY, -1.0, 1.0) * 1.05 - 0.25, maxPy);
+                        double eyeRx = I * stretchX * 0.96;
+                        double eyeRy = I * std::max(U, 0.35) * 0.96;
                         std::vector<DecalPt> pPts;
                         pPts.reserve(E);
                         for (int k = 0; k < E; ++k) {
                             double f = static_cast<double>(k) / E * TAU;
-                            double v = std::sin(f);
-                            pPts.push_back(W.eval(pxOff + std::cos(f) * I * 0.72,
-                                                  u + pyOff + I * 0.72 * (v > 0 ? U * v : -m * v)));
+                            double plx = pxOff + std::cos(f) * pRad;
+                            double ply = pyOff + std::sin(f) * pRad;
+                            // Clamp inside eye ellipse so gaze extremes never poke past the border
+                            double nx = plx / eyeRx;
+                            double ny = (ply - u) / eyeRy;
+                            double rr = std::hypot(nx, ny);
+                            if (rr > 1.0) {
+                                plx = (nx / rr) * eyeRx;
+                                ply = u + (ny / rr) * eyeRy;
+                            }
+                            if (grump > 0.0) {
+                                ply = mix(ply, std::min(ply, browY(plx)), grump);
+                            }
+                            pPts.push_back(W.eval(plx, ply));
                         }
                         ctx.setFillStyle(pal.pupil);
                         ctx.beginPath();
@@ -2220,23 +2412,15 @@ private:
                         ctx.closePath();
                         ctx.fill();
 
-                        DecalPt glint = W.eval(pxOff - 0.95, u + pyOff + 1.25);
+                        double glintX = pxOff - pRad * 0.36;
+                        double glintY = std::min(pyOff + pRad * 0.28, browY(glintX) - 0.9);
+                        DecalPt glint = W.eval(glintX, glintY);
                         if (glint.ok) {
-                            ctx.setFillStyle(RGBA::fromHex(0xFFFFFF, 230));
+                            ctx.setFillStyle(RGBA::fromHex(0xFFFFFF, 245));
                             ctx.beginPath();
-                            ctx.arc(glint.u, glint.v, 0.92, 0.0, TAU);
+                            ctx.arc(glint.u, glint.v, 1.15, 0.0, TAU);
                             ctx.fill();
                         }
-
-                        // Guarded slightly lowered upper eyelid line for the authentic Maodie stare
-                        std::vector<DecalPt> lidPts = {
-                            W.eval(-side * I * 1.02, u + I * 0.64),
-                            W.eval(0.0, u + I * 0.78),
-                            W.eval(side * I * 1.02, u + I * 0.44)
-                        };
-                        ctx.setStrokeStyle(pal.lid);
-                        strokeDecal(ctx, lidPts, false, 1.55, minW);
-                        ctx.setStrokeStyle(pal.lid);
                     } else {
                         ctx.setFillStyle(pal.pupil);
                         ctx.beginPath();
@@ -2251,23 +2435,37 @@ private:
                     }
                 }
             }
-            strokeDecal(ctx, qA, true, EYE_W * mix(1.0, 1.12, c), minW);
+            if (rig.maodie) {
+                ctx.setStrokeStyle(MAODIE_INK);
+                strokeDecal(ctx, qA, true, 1.45, minW);
+                if (grump > 0.1) {
+                    double x0 = -side * I * 1.14;
+                    double x1 =  side * I * 1.10;
+                    std::vector<DecalPt> browPts = {
+                        W.eval(x0, browY(x0)),
+                        W.eval(x1, browY(x1))
+                    };
+                    strokeDecal(ctx, browPts, false, 2.05, minW);
+                }
+            } else {
+                strokeDecal(ctx, qA, true, EYE_W * mix(1.0, 1.12, c), minW);
+            }
         }
         ctx.setGlobalAlpha(baseAlpha);
 
-        // Maodie nose leather, calm muzzle line, and white whiskers
+        // Maodie dainty coral-pink triangular nose at top-center notch of the ω muzzle
         if (rig.maodie) {
-            auto noseDec = makeDecal(rig, 0.0, -0.10, 0.9);
+            auto noseDec = makeDecal(rig, 0.0, -0.13, 0.95);
             double nVis = smooth(noseDec.eval(0, 0).f, 0.08, 0.28);
             if (nVis > 0.01) {
                 ctx.setGlobalAlpha(baseAlpha * nVis);
-                DecalPt n0 = noseDec.eval(-2.7, 1.25);
-                DecalPt n1 = noseDec.eval(2.7, 1.25);
-                DecalPt n2 = noseDec.eval(0.0, -1.75);
+                DecalPt n0 = noseDec.eval(-1.9, 0.8);
+                DecalPt n1 = noseDec.eval(1.9, 0.8);
+                DecalPt n2 = noseDec.eval(0.0, -1.1);
                 if (n0.ok && n1.ok && n2.ok) {
                     ctx.setFillStyle(MAODIE_NOSE);
                     ctx.setStrokeStyle(MAODIE_NOSE_RIM);
-                    ctx.setLineWidth(std::max(0.7, 0.95 / scale));
+                    ctx.setLineWidth(std::max(0.65, 0.85 / scale));
                     ctx.beginPath();
                     ctx.moveTo(n0.u, n0.v);
                     ctx.lineTo(n1.u, n1.v);
@@ -2275,44 +2473,6 @@ private:
                     ctx.closePath();
                     ctx.fill();
                     ctx.stroke();
-
-                    if (y.mouth.open <= 0.05) {
-                        DecalPt mMid = noseDec.eval(0.0, -4.0);
-                        DecalPt mL = noseDec.eval(-3.4, -5.0);
-                        DecalPt mR = noseDec.eval(3.4, -5.0);
-                        if (mMid.ok && mL.ok && mR.ok) {
-                            ctx.setStrokeStyle(pal.lid);
-                            ctx.setLineWidth(std::max(0.75, 1.05 / scale));
-                            ctx.beginPath();
-                            ctx.moveTo(n2.u, n2.v);
-                            ctx.lineTo(mMid.u, mMid.v);
-                            ctx.moveTo(mL.u, mL.v);
-                            ctx.lineTo(mMid.u, mMid.v);
-                            ctx.lineTo(mR.u, mR.v);
-                            ctx.stroke();
-                        }
-                    }
-                }
-                // Long white whiskers fanning out (flare aggressively forward when hissing!)
-                bool hissWhisk = (y.mouth.open > 0.25);
-                for (double side : {1.0, -1.0}) {
-                    auto wDec = makeDecal(rig, side * 0.44, -0.26, 1.0);
-                    double wVis = smooth(wDec.eval(0, 0).f, 0.05, 0.25);
-                    if (wVis <= 0.01) continue;
-                    ctx.setGlobalAlpha(baseAlpha * wVis * 0.95);
-                    ctx.setStrokeStyle(MAODIE_WHISKER);
-                    ctx.setLineWidth(std::max(0.60, (hissWhisk ? 0.98 : 0.78) / scale));
-                    for (int wi = 0; wi < 3; ++wi) {
-                        double dy = (wi - 1) * (hissWhisk ? 2.4 : 1.9);
-                        DecalPt a0 = wDec.eval(side * 0.6, dy);
-                        DecalPt a1 = wDec.eval(side * (hissWhisk ? 15.6 : 12.2), dy - (hissWhisk ? 2.6 : 1.3) + wi * (hissWhisk ? 2.8 : 1.6));
-                        if (a0.ok && a1.ok) {
-                            ctx.beginPath();
-                            ctx.moveTo(a0.u, a0.v);
-                            ctx.lineTo(a1.u, a1.v);
-                            ctx.stroke();
-                        }
-                    }
                 }
                 ctx.setGlobalAlpha(baseAlpha);
             }

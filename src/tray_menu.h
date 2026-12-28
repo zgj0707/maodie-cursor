@@ -54,6 +54,7 @@ public:
         UINT fpsAuto, fps60, fps30;
         UINT langAuto, langZh, langEn;
         UINT autoFs, funAnims, textFade, hideCapture, autoStart, hissSound;
+        UINT actHiss, actPaw, actRoll, actSpin, actPurr, actStretch, actGroom, actTail;
         UINT togglePause, exitApp;
     };
 
@@ -149,7 +150,7 @@ public:
 
         hwnd_ = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            kClassName, L"CatCursorMenu",
+            kClassName, L"MaodieCursorMenu",
             WS_POPUP,
             winX_, winY_, physW_, physH_,
             nullptr, nullptr, hInst, this);
@@ -162,6 +163,7 @@ public:
         }
 
         renderAndPresent();
+        openedMs_ = GetTickCount64();
         if (showVisible) {
             ShowWindow(hwnd_, SW_SHOW);
             SetForegroundWindow(hwnd_);
@@ -233,7 +235,7 @@ public:
     }
 
 private:
-    static constexpr wchar_t kClassName[] = L"CatCursorLiquidGlassMenu";
+    static constexpr wchar_t kClassName[] = L"MaodieCursorLiquidGlassMenu";
     static constexpr double SHADOW_PAD = 18.0; // soft floating drop shadow margin (DIP)
     static constexpr double CARD_W     = 306.0;
     static constexpr double CARD_R     = 20.0; // Apple Liquid Glass large corner radius
@@ -247,6 +249,7 @@ private:
         SegFps,
         SegLang,
         Toggle,
+        QuickAct,
         ActionBtn
     };
 
@@ -311,6 +314,9 @@ private:
         switch (msg) {
             case WM_ACTIVATE:
                 if (LOWORD(wp) == WA_INACTIVE) {
+                    if (openedMs_ != 0 && (GetTickCount64() - openedMs_) < 160) {
+                        return 0;
+                    }
                     POINT pt{};
                     GetCursorPos(&pt);
                     if (isWindowTaskbarOrTray(WindowFromPoint(pt))) {
@@ -512,13 +518,45 @@ private:
         y += 9.0;
 
         // 6) Language segmented control (Auto | 中文 | EN)
-        addSegmentedRow(L"语言 / Language", L"Language / 语言", 27.0, 9.5, ItemKind::SegLang, {
+        addSegmentedRow(L"语言 / Language", L"Language / 语言", 27.0, 7.5, ItemKind::SegLang, {
             {L"自动", L"Auto", ids_.langAuto, 0},
             {L"中文", L"中文", ids_.langZh,   1},
             {L"EN",   L"EN",   ids_.langEn,   2},
         });
 
-        // 7) Bottom glass action pills: Pause/Resume & Exit
+        // 7) Interactive play actions (2x4 compact frosted glass pills)
+        headers_.push_back({innerX + 2.0, y, L"互动动作", L"Play Actions"});
+        y += 17.5;
+        struct ActDef { const wchar_t* zh; const wchar_t* en; UINT cmdId; };
+        const ActDef acts[2][4] = {
+            {
+                {L"弓背哈气", L"Hiss",    ids_.actHiss},
+                {L"双爪拍地", L"Slap",    ids_.actPaw},
+                {L"滚团翻滚", L"Roll",    ids_.actRoll},
+                {L"转晕冒星", L"Dizzy",   ids_.actSpin},
+            },
+            {
+                {L"呼噜爱心", L"Purr",    ids_.actPurr},
+                {L"伸大懒腰", L"Stretch", ids_.actStretch},
+                {L"舔爪洗脸", L"Groom",   ids_.actGroom},
+                {L"追咬尾巴", L"Tail",    ids_.actTail},
+            }
+        };
+        const double actGap = 5.0;
+        const double actW = (innerW - actGap * 3.0) / 4.0;
+        const double actH = 25.0;
+        for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                const auto& ad = acts[row][col];
+                items_.push_back({
+                    innerX + col * (actW + actGap), y, actW, actH,
+                    ItemKind::QuickAct, ad.cmdId, row * 4 + col, false, false, ad.zh, ad.en
+                });
+            }
+            y += actH + (row == 0 ? 4.5 : 8.5);
+        }
+
+        // 8) Bottom glass action pills: Pause/Resume & Exit
         const double btnGap = 8.0;
         const double btnW = (innerW - btnGap) * 0.5;
         items_.push_back({innerX, y, btnW, 32.0, ItemKind::ActionBtn, ids_.togglePause, 0, true, false, L"暂停猫猫", L"Pause Cat"});
@@ -1169,6 +1207,23 @@ private:
                 canvas_.beginPath(); canvas_.arc(knobX, knobY + 0.9, knobR, 0.0, TAU); canvas_.fill();
                 canvas_.setFillStyle(RGBA::fromHex(0xFFFFFF));
                 canvas_.beginPath(); canvas_.arc(knobX, knobY, knobR, 0.0, TAU); canvas_.fill();
+            } else if (it.kind == ItemKind::QuickAct) {
+                const double pillR = 9.0;
+                RGBA bg = pressed
+                    ? (darkTheme_ ? RGBA::fromFloatAlpha(255, 255, 255, 0.28) : RGBA::fromFloatAlpha(255, 255, 255, 0.96))
+                    : hovered
+                    ? (darkTheme_ ? RGBA::fromFloatAlpha(255, 255, 255, 0.20) : RGBA::fromFloatAlpha(255, 255, 255, 0.86))
+                    : (darkTheme_ ? RGBA::fromFloatAlpha(255, 255, 255, 0.10) : RGBA::fromFloatAlpha(255, 255, 255, 0.58));
+                traceRoundRect(canvas_, it.x, it.y, it.w, it.h, pillR);
+                canvas_.setFillStyle(bg);
+                canvas_.fill();
+                traceRoundRect(canvas_, it.x, it.y, it.w, it.h, pillR);
+                canvas_.setStrokeStyle(darkTheme_ ? RGBA::fromFloatAlpha(255, 255, 255, hovered ? 0.30 : 0.14)
+                                                  : RGBA::fromFloatAlpha(15, 23, 42, hovered ? 0.16 : 0.08));
+                canvas_.setLineWidth(0.75);
+                canvas_.stroke();
+                drawTextAA(lbl, it.x + 2.0, it.y, it.w - 4.0, it.h, st.isEnglish ? fontCoatE_ : fontPill_,
+                           hovered ? colTextMain : colTextMuted, DT_CENTER);
             } else if (it.kind == ItemKind::ActionBtn) {
                 const double btnR = it.h * 0.5; // Full capsule button
                 RGBA bg = it.destructive
@@ -1245,6 +1300,7 @@ private:
     int pressedIdx_ = -1;
     bool trackingLeave_ = false;
     ULONGLONG dismissedByTrayMs_ = 0;
+    ULONGLONG openedMs_ = 0;
 
     std::vector<uint32_t> backdropRaw_;
     std::vector<uint32_t> backdropGlass_;

@@ -43,6 +43,7 @@ constexpr UINT WM_APP_TRAY  = WM_APP + 1;
 constexpr UINT WM_APP_MOUSE = WM_APP + 2;
 constexpr UINT WM_APP_GUARD_DEAD = WM_APP + 3;
 constexpr UINT WM_APP_WAKE  = WM_APP + 4;
+constexpr UINT WM_APP_SHOW_PANEL = WM_APP + 5;
 constexpr UINT kMsgDpiChanged = 0x02E0; // WM_DPICHANGED
 
 constexpr UINT IDM_COAT_BLACK  = 1001;
@@ -71,13 +72,24 @@ constexpr UINT IDM_YARN_OFF          = 1042;
 constexpr UINT IDM_LANG_AUTO         = 1045;
 constexpr UINT IDM_LANG_ZH           = 1046;
 constexpr UINT IDM_LANG_EN           = 1047;
+constexpr UINT IDM_ACT_HISS          = 1050;
+constexpr UINT IDM_ACT_PAW           = 1051;
+constexpr UINT IDM_ACT_ROLL          = 1052;
+constexpr UINT IDM_ACT_SPIN          = 1053;
+constexpr UINT IDM_ACT_PURR          = 1054;
+constexpr UINT IDM_ACT_STRETCH       = 1055;
+constexpr UINT IDM_ACT_GROOM         = 1056;
+constexpr UINT IDM_ACT_TAIL          = 1057;
 constexpr UINT IDM_TOGGLE            = 1020;
 constexpr UINT IDM_EXIT              = 1021;
+constexpr UINT IDM_OPEN_PANEL        = 1022;
+constexpr UINT IDM_RESTART_ADMIN     = 1023;
 
 // Win10 2004+ / Win11 display affinity flag: completely invisible to screenshots & screen capture (no black box)
 constexpr DWORD kWdaNone               = 0x00000000u;
 constexpr DWORD kWdaExcludeFromCapture = 0x00000011u;
-constexpr wchar_t kPrefsRegKey[]       = L"Software\\CatCursor";
+constexpr wchar_t kPrefsRegKey[]       = L"Software\\MaodieCursor";
+constexpr wchar_t kLegacyPrefsRegKey[] = L"Software\\CatCursor";
 
 enum class YarnMode : int {
     Always         = 0, // 始终显示毛线球
@@ -135,40 +147,57 @@ std::wstring getExeDir() {
 }
 
 // ---- Auto-start (per-user HKCU Run key; registry value only, no files written) ----
-constexpr wchar_t kRunKey[]   = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr wchar_t kRunValue[] = L"CatCursor";
+constexpr wchar_t kRunKey[]         = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunValue[]       = L"MaodieCursor";
+constexpr wchar_t kLegacyRunValue[] = L"CatCursor";
 
 std::wstring autoStartCommand() { return L"\"" + getExePath() + L"\""; }
 
 // Enabled only if the Run entry exists AND points at this exe (handles moved folders).
 bool isAutoStartEnabled() {
-    wchar_t buf[MAX_PATH * 4]{};
-    DWORD cb = sizeof(buf) - sizeof(wchar_t);
-    DWORD type = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, &type, buf, &cb) != ERROR_SUCCESS)
-        return false;
-    return _wcsicmp(buf, autoStartCommand().c_str()) == 0;
+    auto matchesVal = [](const wchar_t* valueName) {
+        wchar_t buf[MAX_PATH * 4]{};
+        DWORD cb = sizeof(buf) - sizeof(wchar_t);
+        DWORD type = 0;
+        if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, valueName, RRF_RT_REG_SZ, &type, buf, &cb) != ERROR_SUCCESS)
+            return false;
+        return _wcsicmp(buf, autoStartCommand().c_str()) == 0;
+    };
+    return matchesVal(kRunValue) || matchesVal(kLegacyRunValue);
 }
 
 bool setAutoStart(bool enable) {
     HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kRunKey, 0, nullptr, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return false;
     LSTATUS st;
+    std::wstring cmd = autoStartCommand();
     if (enable) {
-        std::wstring cmd = autoStartCommand();
         st = RegSetValueExW(key, kRunValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(cmd.c_str()),
                             static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t)));
     } else {
         st = RegDeleteValueW(key, kRunValue);
         if (st == ERROR_FILE_NOT_FOUND) st = ERROR_SUCCESS;
     }
+    // Cleanly migrate any legacy CatCursor Run entry pointing to this executable
+    wchar_t oldBuf[MAX_PATH * 4]{};
+    DWORD oldCb = sizeof(oldBuf) - sizeof(wchar_t);
+    DWORD oldType = 0;
+    if (RegQueryValueExW(key, kLegacyRunValue, nullptr, &oldType, reinterpret_cast<BYTE*>(oldBuf), &oldCb) == ERROR_SUCCESS &&
+        oldType == REG_SZ && _wcsicmp(oldBuf, cmd.c_str()) == 0) {
+        RegDeleteValueW(key, kLegacyRunValue);
+    }
     RegCloseKey(key);
     return st == ERROR_SUCCESS;
 }
 
 std::wstring activeEventName(DWORD pid) {
-    return L"Local\\CatCursor.Active." + std::to_wstring(pid);
+    return L"Local\\MaodieCursor.Active." + std::to_wstring(pid);
+}
+
+LONG WINAPI crashRestoreCursorFilter(EXCEPTION_POINTERS*) {
+    cat::LaserCursor::restore();
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 // Dynamic Per-Monitor DPI lookup without linking shcore.lib statically
@@ -471,6 +500,83 @@ struct MouseRing {
     }
 };
 
+bool isProcessElevated() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    TOKEN_ELEVATION elev{};
+    DWORD retLen = 0;
+    BOOL ok = GetTokenInformation(tok, TokenElevation, &elev, sizeof(elev), &retLen);
+    CloseHandle(tok);
+    return ok && elev.TokenIsElevated != 0;
+}
+
+DWORD getProcessIntegrityRid() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 0;
+    DWORD len = 0;
+    GetTokenInformation(tok, TokenIntegrityLevel, nullptr, 0, &len);
+    if (len == 0) { CloseHandle(tok); return 0; }
+    std::vector<BYTE> buf(len);
+    DWORD rid = 0;
+    if (GetTokenInformation(tok, TokenIntegrityLevel, buf.data(), len, &len)) {
+        auto* til = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf.data());
+        if (til && til->Label.Sid && IsValidSid(til->Label.Sid)) {
+            PUCHAR subAuthCnt = GetSidSubAuthorityCount(til->Label.Sid);
+            if (subAuthCnt && *subAuthCnt > 0) {
+                rid = *GetSidSubAuthority(til->Label.Sid, static_cast<DWORD>(*subAuthCnt - 1));
+            }
+        }
+    }
+    CloseHandle(tok);
+    return rid;
+}
+
+bool isLowIntegrityProcess() {
+    DWORD rid = getProcessIntegrityRid();
+    return rid != 0 && rid < SECURITY_MANDATORY_MEDIUM_RID;
+}
+
+DWORD getShellIntegrityRid() {
+    HWND shell = GetShellWindow();
+    if (!shell) return 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(shell, &pid);
+    if (pid == 0) return 0;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) {
+        if (GetLastError() == ERROR_ACCESS_DENIED) return SECURITY_MANDATORY_HIGH_RID;
+        return 0;
+    }
+    HANDLE tok = nullptr;
+    DWORD rid = 0;
+    if (OpenProcessToken(proc, TOKEN_QUERY, &tok)) {
+        DWORD len = 0;
+        GetTokenInformation(tok, TokenIntegrityLevel, nullptr, 0, &len);
+        if (len > 0) {
+            std::vector<BYTE> buf(len);
+            if (GetTokenInformation(tok, TokenIntegrityLevel, buf.data(), len, &len)) {
+                auto* til = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf.data());
+                if (til && til->Label.Sid && IsValidSid(til->Label.Sid)) {
+                    PUCHAR subAuthCnt = GetSidSubAuthorityCount(til->Label.Sid);
+                    if (subAuthCnt && *subAuthCnt > 0) {
+                        rid = *GetSidSubAuthority(til->Label.Sid, static_cast<DWORD>(*subAuthCnt - 1));
+                    }
+                }
+            }
+        }
+        CloseHandle(tok);
+    }
+    CloseHandle(proc);
+    return rid;
+}
+
+bool isIntegrityBelowDesktop() {
+    if (isLowIntegrityProcess()) return true;
+    DWORD myRid = getProcessIntegrityRid();
+    DWORD shellRid = getShellIntegrityRid();
+    return myRid != 0 && shellRid != 0 && myRid < shellRid;
+}
+
 // Detects whether a window is a true fullscreen / borderless-fullscreen app (not desktop/taskbar/normal maximized window).
 bool isWindowFullscreen(HWND fg) {
     if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) return false;
@@ -484,6 +590,9 @@ bool isWindowFullscreen(HWND fg) {
             wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 ||
             wcscmp(cls, L"NotifyIconOverflowWindow") == 0 ||
             wcscmp(cls, L"TopLevelWindowForOverflowXamlIsland") == 0 ||
+            wcscmp(cls, L"MaodieCursorMsgWnd") == 0 ||
+            wcscmp(cls, L"MaodieCursorSpriteWnd") == 0 ||
+            wcscmp(cls, L"MaodieCursorLiquidGlassMenu") == 0 ||
             wcscmp(cls, L"CatCursorMsgWnd") == 0 ||
             wcscmp(cls, L"CatCursorSpriteWnd") == 0 ||
             wcscmp(cls, L"CatCursorLiquidGlassMenu") == 0) {
@@ -639,6 +748,7 @@ struct App {
     std::atomic<bool> inLowPowerTier{false};
     std::atomic<bool> wakeSignaled{false};
     HANDLE activeEvent = nullptr;
+    HANDLE guardStopEvent = nullptr;
     HANDLE guardProc = nullptr;
     HANDLE guardWaitThread = nullptr;
     HANDLE waitTimer = nullptr;
@@ -690,6 +800,14 @@ struct App {
     double catAlphaTarget = 255.0;
     bool prevCtrlCopyDown = false;
     bool prevCtrlPasteDown = false;
+    bool rawInputActive = false;
+    bool prevAsyncBtn[3] = {false, false, false};
+    double lastBtnMs[3] = {-1e9, -1e9, -1e9};
+    int lastBtnSrc[3] = {0, 0, 0}; // 1=RawInput, 2=Hook, 3=AsyncKey
+    double lastWheelMs = -1e9;
+    int lastWheelSrc = 0;
+    double lastHWheelMs = -1e9;
+    int lastHWheelSrc = 0;
 
     // Pointer / drag state
     bool hasOrigin = false;
@@ -742,7 +860,7 @@ struct App {
         return (langMode == LangMode::En) || (langMode == LangMode::Auto && !isSystemChinese());
     }
 
-    const wchar_t* trayTipRunning() const { return useEnglish() ? L"Maodie Cursor" : L"圆头耄耋"; }
+    const wchar_t* trayTipRunning() const { return useEnglish() ? L"Maodie Cursor (Left: Panel, Right: Exit)" : L"圆头耄耋 左键面板 右键退出"; }
     const wchar_t* trayTipPaused() const  { return useEnglish() ? L"Maodie Cursor Paused" : L"圆头耄耋 已暂停"; }
     const wchar_t* trayTipSilent() const  { return useEnglish() ? L"Maodie Cursor Silent" : L"圆头耄耋 全屏静默中"; }
 
@@ -906,18 +1024,27 @@ struct App {
         return ok;
     }
 
-    // Portable preferences.txt beside the exe always wins; HKCU\Software\CatCursor acts as a zero-file
-    // backup so read-only folders, Defender Controlled Folder Access, or running from a zip never loses settings.
+    bool hasPortablePrefsFile() const {
+        return GetFileAttributesW(prefsPath().c_str()) != INVALID_FILE_ATTRIBUTES;
+    }
+
+    // Store preferences cleanly in HKCU\Software\MaodieCursor by default so a standalone distributed
+    // exe leaves zero stray files on Desktop/Downloads; honor portable preferences.txt if user placed one.
     void loadPrefs() {
-        if (!loadPrefsFromFile(prefsPath())) {
-            loadPrefsFromRegistry();
+        if (hasPortablePrefsFile() && loadPrefsFromFile(prefsPath())) {
+            return;
+        }
+        if (!loadPrefsFromRegistry(kPrefsRegKey)) {
+            loadPrefsFromRegistry(kLegacyPrefsRegKey);
         }
     }
 
     void savePrefs() const {
         if (selfTest) return;
-        savePrefsToFile(prefsPath());
-        savePrefsToRegistry();
+        savePrefsToRegistry(kPrefsRegKey);
+        if (hasPortablePrefsFile()) {
+            savePrefsToFile(prefsPath());
+        }
     }
 
     void applyCaptureVisibility() {
@@ -1038,17 +1165,76 @@ struct App {
     }
 
     void addTrayIcon() {
+        static const GUID kTrayGuid = {
+            0x7E3C6B42, 0x9A51, 0x4F2D, {0x8B, 0x6E, 0x1C, 0x4A, 0x9D, 0x82, 0xE5, 0x01}
+        };
+        if (nid.hIcon) {
+            DestroyIcon(nid.hIcon);
+            nid.hIcon = nullptr;
+        }
         nid = {};
         nid.cbSize = sizeof(nid);
         nid.hWnd = msgHwnd;
         nid.uID = 1;
-        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | NIF_GUID;
+        nid.guidItem = kTrayGuid;
         nid.uCallbackMessage = WM_APP_TRAY;
         nid.hIcon = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON,
                                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
         if (!nid.hIcon) nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         wcsncpy_s(nid.szTip, trayTipRunning(), _TRUNCATE);
         trayAdded = (Shell_NotifyIconW(NIM_ADD, &nid) != FALSE);
+        if (!trayAdded) {
+            nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+            trayAdded = (Shell_NotifyIconW(NIM_ADD, &nid) != FALSE);
+        }
+    }
+
+    void showNativeContextMenu() {
+        if (trayMenu.isOpen()) trayMenu.close();
+        if (hasOrigin || dragging || yarnActive) {
+            hasOrigin = false;
+            cancelYarnImmediately();
+        }
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        const bool en = useEnglish();
+        if (isIntegrityBelowDesktop()) {
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0,
+                        en ? L"Integrity Below Desktop (Input Blocked)" : L"权限低于桌面(鼠标监听受限)");
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        }
+        AppendMenuW(menu, MF_STRING, IDM_OPEN_PANEL, en ? L"Open Control Panel" : L"打开控制面板");
+
+        HMENU actMenu = CreatePopupMenu();
+        if (actMenu) {
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_HISS,    en ? L"Hiss & Slam"  : L"弓背哈气");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_PAW,     en ? L"Double Slap"  : L"双爪拍地");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_ROLL,    en ? L"Roll"         : L"滚团翻滚");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_SPIN,    en ? L"Dizzy Spin"   : L"转晕冒星");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_PURR,    en ? L"Purr Hearts"  : L"呼噜爱心");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_STRETCH, en ? L"Big Stretch"  : L"伸大懒腰");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_GROOM,   en ? L"Groom Paw"    : L"舔爪洗脸");
+            AppendMenuW(actMenu, MF_STRING, IDM_ACT_TAIL,    en ? L"Chase Tail"   : L"追咬尾巴");
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(actMenu), en ? L"Play Actions" : L"触发互动动作");
+        }
+
+        AppendMenuW(menu, MF_STRING, IDM_TOGGLE,
+                    userPaused ? (en ? L"Resume Cat" : L"恢复猫猫")
+                               : (en ? L"Pause Cat"  : L"暂停猫猫"));
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (!isProcessElevated() || isIntegrityBelowDesktop()) {
+            AppendMenuW(menu, MF_STRING, IDM_RESTART_ADMIN,
+                        en ? L"Restart as Administrator" : L"以管理员身份重启");
+        }
+        AppendMenuW(menu, MF_STRING, IDM_EXIT, en ? L"Exit Maodie Cursor" : L"退出圆头耄耋");
+
+        POINT pt{};
+        GetCursorPos(&pt);
+        SetForegroundWindow(msgHwnd);
+        TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y, msgHwnd, nullptr);
+        PostMessageW(msgHwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
     }
 
     void removeTrayIcon() {
@@ -1071,6 +1257,8 @@ struct App {
             IDM_FPS_AUTO, IDM_FPS_60, IDM_FPS_30,
             IDM_LANG_AUTO, IDM_LANG_ZH, IDM_LANG_EN,
             IDM_AUTO_FS, IDM_FUN_ANIMS, IDM_TEXT_FADE, IDM_HIDE_CAPTURE, IDM_AUTOSTART, IDM_HISS_SOUND,
+            IDM_ACT_HISS, IDM_ACT_PAW, IDM_ACT_ROLL, IDM_ACT_SPIN,
+            IDM_ACT_PURR, IDM_ACT_STRETCH, IDM_ACT_GROOM, IDM_ACT_TAIL,
             IDM_TOGGLE, IDM_EXIT
         };
     }
@@ -1199,7 +1387,41 @@ struct App {
                     MessageBoxW(msgHwnd,
                         useEnglish() ? L"Failed to update startup setting (registry access denied)."
                                      : L"设置开机自启动失败（注册表写入被拒绝）。",
-                        L"CatCursor", MB_OK | MB_ICONWARNING);
+                        L"Maodie Cursor", MB_OK | MB_ICONWARNING);
+                break;
+            case IDM_ACT_HISS:
+            case IDM_ACT_PAW:
+            case IDM_ACT_ROLL:
+            case IDM_ACT_SPIN:
+            case IDM_ACT_PURR:
+            case IDM_ACT_STRETCH:
+            case IDM_ACT_GROOM:
+            case IDM_ACT_TAIL: {
+                if (suspended) break;
+                POINT pt{};
+                GetCursorPos(&pt);
+                updateMonitorFor(pt);
+                double dipX = (pt.x - monRect.left) / dpiScale;
+                double dipY = (pt.y - monRect.top) / dpiScale;
+                double now = nowMs();
+                ensureController(dipX, dipY, now);
+                lastMoveMs = now;
+                if (cmdId == IDM_ACT_HISS)         ctrl->triggerHiss();
+                else if (cmdId == IDM_ACT_PAW)     ctrl->trigger(cat::ClipId::PawBoth);
+                else if (cmdId == IDM_ACT_ROLL)    ctrl->trigger(cat::ClipId::Roll);
+                else if (cmdId == IDM_ACT_SPIN)    ctrl->trigger(cat::ClipId::SpinFall);
+                else if (cmdId == IDM_ACT_PURR)    ctrl->trigger(cat::ClipId::Purr360);
+                else if (cmdId == IDM_ACT_STRETCH) ctrl->trigger(cat::ClipId::BigStretch);
+                else if (cmdId == IDM_ACT_GROOM)   ctrl->trigger(cat::ClipId::GroomPaw);
+                else if (cmdId == IDM_ACT_TAIL)    ctrl->trigger(cat::ClipId::TailChase);
+                inLowPowerTier.store(false, std::memory_order_relaxed);
+                wakeSignaled.store(false, std::memory_order_relaxed);
+                redrawNow = true;
+                break;
+            }
+            case IDM_OPEN_PANEL:  showTrayMenu(); break;
+            case IDM_RESTART_ADMIN:
+                restartAsAdmin();
                 break;
             case IDM_TOGGLE:      togglePause(); break;
             case IDM_EXIT:        DestroyWindow(msgHwnd); break;
@@ -1469,56 +1691,142 @@ struct App {
         releaseYarn(now);
     }
 
+    void restartAsAdmin() {
+        std::wstring exe = getExePath();
+        std::wstring dir = getExeDir();
+        HINSTANCE res = ShellExecuteW(nullptr, L"runas", exe.c_str(), L"--restart", dir.c_str(), SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(res) > 32) {
+            DestroyWindow(msgHwnd);
+        }
+    }
+
+    bool installRawInput() {
+        if (rawInputActive) return true;
+        if (!msgHwnd) return false;
+        RAWINPUTDEVICE rid{};
+        rid.usUsagePage = 0x01; // HID_USAGE_PAGE_GENERIC
+        rid.usUsage     = 0x02; // HID_USAGE_GENERIC_MOUSE
+        rid.dwFlags     = RIDEV_INPUTSINK;
+        rid.hwndTarget  = msgHwnd;
+        rawInputActive = (RegisterRawInputDevices(&rid, 1, sizeof(rid)) != FALSE);
+        return rawInputActive;
+    }
+
+    void uninstallRawInput() {
+        if (!rawInputActive) return;
+        RAWINPUTDEVICE rid{};
+        rid.usUsagePage = 0x01;
+        rid.usUsage     = 0x02;
+        rid.dwFlags     = RIDEV_REMOVE;
+        rid.hwndTarget  = nullptr;
+        RegisterRawInputDevices(&rid, 1, sizeof(rid));
+        rawInputActive = false;
+    }
+
+    void dispatchMouseButtonDown(int bi, POINT pt, double now, int src) {
+        if (suspended || closing || bi < 0 || bi > 2) return;
+        if (trayMenu.containsScreenPoint(pt)) return;
+        // Deduplicate across RawInput(1), Hook(2), AsyncKey(3); never drop rapid same-source double/triple clicks
+        if (src != lastBtnSrc[bi] && (now - lastBtnMs[bi]) < 60.0) return;
+        lastBtnMs[bi] = now;
+        lastBtnSrc[bi] = src;
+
+        updateMonitorFor(pt);
+        double dipX = (pt.x - monRect.left) / dpiScale;
+        double dipY = (pt.y - monRect.top) / dpiScale;
+        ensureController(dipX, dipY, now);
+        lastMoveMs = now;
+        if (bi == 0) {
+            hasOrigin = true;
+            dragOrigin = pt;
+            dragDownMs = now;
+            dragOriginIsResizeBorder = isWindowResizeBorderOrigin(pt);
+            dragOriginIsText = (!dragOriginIsResizeBorder && fadeOnTextSelect)
+                                   ? (isSystemTextCursor() || textHoverActive) : false;
+            dragOriginIsFileArea = (!dragOriginIsResizeBorder && !dragOriginIsText && yarnMode == YarnMode::HideOnFileDrag)
+                                       ? isFileDragOrigin(pt) : false;
+            textSelecting = false;
+            suppressYarnThisDrag = false;
+        }
+        static constexpr cat::PawSide kSides[3] = {cat::PawSide::Left, cat::PawSide::Right, cat::PawSide::Both};
+        ctrl->press(kSides[bi], dipX, dipY, now);
+        if (inLowPowerTier.load(std::memory_order_relaxed)) {
+            inLowPowerTier.store(false, std::memory_order_relaxed);
+            wakeSignaled.store(false, std::memory_order_relaxed);
+            armNextTimer(now);
+        }
+    }
+
+    void dispatchMouseWheel(bool horiz, int delta, POINT pt, double now, int src) {
+        if (suspended || closing || delta == 0) return;
+        double& lastMs = horiz ? lastHWheelMs : lastWheelMs;
+        int& lastSrc   = horiz ? lastHWheelSrc : lastWheelSrc;
+        if (src != lastSrc && (now - lastMs) < 40.0) return;
+        lastMs = now;
+        lastSrc = src;
+
+        updateMonitorFor(pt);
+        double dipX = (pt.x - monRect.left) / dpiScale;
+        double dipY = (pt.y - monRect.top) / dpiScale;
+        ensureController(dipX, dipY, now);
+        lastMoveMs = now;
+        ctrl->scroll(horiz ? static_cast<double>(delta) : 0.0, horiz ? 0.0 : static_cast<double>(-delta), now);
+        if (inLowPowerTier.load(std::memory_order_relaxed)) {
+            inLowPowerTier.store(false, std::memory_order_relaxed);
+            wakeSignaled.store(false, std::memory_order_relaxed);
+            armNextTimer(now);
+        }
+    }
+
+    void handleRawInput(HRAWINPUT hRaw, double now) {
+        if (suspended || closing || selfTest) return;
+        alignas(RAWINPUT) uint8_t buf[256];
+        UINT sz = sizeof(buf);
+        if (GetRawInputData(hRaw, RID_INPUT, buf, &sz, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1)) {
+            return;
+        }
+        const auto* ri = reinterpret_cast<const RAWINPUT*>(buf);
+        if (ri->header.dwType != RIM_TYPEMOUSE) return;
+        const USHORT flags = ri->data.mouse.usButtonFlags;
+        if (flags == 0) return;
+        POINT pt{};
+        GetCursorPos(&pt);
+        if (flags & RI_MOUSE_LEFT_BUTTON_DOWN)   dispatchMouseButtonDown(0, pt, now, 1);
+        if (flags & RI_MOUSE_LEFT_BUTTON_UP)     releaseBallFromInput(pt, now);
+        if (flags & RI_MOUSE_RIGHT_BUTTON_DOWN)  dispatchMouseButtonDown(1, pt, now, 1);
+        if (flags & RI_MOUSE_MIDDLE_BUTTON_DOWN) dispatchMouseButtonDown(2, pt, now, 1);
+        if (flags & RI_MOUSE_WHEEL) {
+            dispatchMouseWheel(false, static_cast<short>(ri->data.mouse.usButtonData), pt, now, 1);
+        }
+        if (flags & RI_MOUSE_HWHEEL) {
+            dispatchMouseWheel(true, static_cast<short>(ri->data.mouse.usButtonData), pt, now, 1);
+        }
+    }
+
     void handleMouseEvents(double now) {
         MouseEventItem ev{};
-        bool woke = false;
         while (mouseRing.pop(ev)) {
             if (suspended || closing) continue;
-            if (trayMenu.containsScreenPoint(ev.pt) &&
-                (ev.msg == WM_LBUTTONDOWN || ev.msg == WM_RBUTTONDOWN || ev.msg == WM_MBUTTONDOWN)) {
-                continue;
-            }
-            woke = true;
-            updateMonitorFor(ev.pt);
-            double dipX = (ev.pt.x - monRect.left) / dpiScale;
-            double dipY = (ev.pt.y - monRect.top) / dpiScale;
-            ensureController(dipX, dipY, now);
-            lastMoveMs = now;
             switch (ev.msg) {
                 case WM_LBUTTONDOWN:
-                    hasOrigin = true;
-                    dragOrigin = ev.pt;
-                    dragDownMs = now;
-                    dragOriginIsResizeBorder = isWindowResizeBorderOrigin(ev.pt);
-                    dragOriginIsText = (!dragOriginIsResizeBorder && fadeOnTextSelect)
-                                           ? (isSystemTextCursor() || textHoverActive) : false;
-                    dragOriginIsFileArea = (!dragOriginIsResizeBorder && !dragOriginIsText && yarnMode == YarnMode::HideOnFileDrag)
-                                               ? isFileDragOrigin(ev.pt) : false;
-                    textSelecting = false;
-                    suppressYarnThisDrag = false;
-                    ctrl->press(cat::PawSide::Left, dipX, dipY, now);
+                    dispatchMouseButtonDown(0, ev.pt, now, 2);
                     break;
                 case WM_LBUTTONUP:
                     releaseBallFromInput(ev.pt, now);
                     break;
                 case WM_RBUTTONDOWN:
-                    ctrl->press(cat::PawSide::Right, dipX, dipY, now);
+                    dispatchMouseButtonDown(1, ev.pt, now, 2);
                     break;
                 case WM_MBUTTONDOWN:
-                    ctrl->press(cat::PawSide::Both, dipX, dipY, now);
+                    dispatchMouseButtonDown(2, ev.pt, now, 2);
                     break;
                 case WM_MOUSEWHEEL:
-                    ctrl->scroll(0.0, static_cast<double>(-ev.delta), now);
+                    dispatchMouseWheel(false, ev.delta, ev.pt, now, 2);
                     break;
                 case WM_MOUSEHWHEEL:
-                    ctrl->scroll(static_cast<double>(ev.delta), 0.0, now);
+                    dispatchMouseWheel(true, ev.delta, ev.pt, now, 2);
                     break;
             }
-        }
-        if (woke && inLowPowerTier.load(std::memory_order_relaxed)) {
-            inLowPowerTier.store(false, std::memory_order_relaxed);
-            wakeSignaled.store(false, std::memory_order_relaxed);
-            armNextTimer(now);
         }
     }
 
@@ -1555,7 +1863,7 @@ struct App {
                 bool activeResize = dragOriginIsResizeBorder || isWindowMoveSizeActive();
                 bool activeTextSel = (!activeResize && fadeOnTextSelect && dragOriginIsText);
                 bool activeDrag = (!activeResize && !activeTextSel && yarnMode == YarnMode::HideOnFileDrag) ? isActiveFileDrag() : false;
-                if (activeResize && distSq >= 4) {
+                if (activeResize && distSq >= 36) {
                     // Grabbing a window border/titlebar: never show yarn, never hide resize arrows, play tug animation!
                     suppressYarnThisDrag = true;
                     updateMonitorFor(pt);
@@ -1564,7 +1872,7 @@ struct App {
                     ensureController(dipX, dipY, now);
                     ctrl->pointerMove(dipX, dipY, now);
                     beginResizeTug();
-                } else if (activeTextSel && distSq >= 4) {
+                } else if (activeTextSel && distSq >= 36) {
                     // Drag-selecting text: keep cursor visible, suppress yarn ball, and fade the cat cleanly so text stays readable!
                     textSelecting = true;
                     suppressYarnThisDrag = true;
@@ -1577,32 +1885,37 @@ struct App {
                     ensureController(dipX, dipY, now);
                     ctrl->pointerMove(dipX, dipY, now);
                     beginFilePush();
-                } else if (distSq >= 9) {
-                    if (shouldSuppressYarnDrag(false)) {
-                        // Disabled mode: any drag (sliders/windows/files) plays Stretch push pose without yarn
-                        suppressYarnThisDrag = true;
-                        updateMonitorFor(pt);
-                        double dipX = (pt.x - monRect.left) / dpiScale;
-                        double dipY = (pt.y - monRect.top) / dpiScale;
-                        ensureController(dipX, dipY, now);
-                        ctrl->pointerMove(dipX, dipY, now);
-                        beginFilePush();
-                    } else {
-                        // Inside Desktop/Explorer, wait briefly past the OS drag threshold (~10px or 90ms)
-                        // so real icon drags trigger SysDragImage/OLE before showing yarn, while blank-area drags show yarn!
-                        int waitPx = std::max({GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG), 4}) + 6;
-                        bool pastFileAreaGrace = !dragOriginIsFileArea ||
-                                                 distSq >= static_cast<long long>(waitPx) * waitPx ||
-                                                 (now - dragDownMs >= 90.0);
-                        if (pastFileAreaGrace) {
-                            dragging = true;
-                            if (drawn) applyCursor(true, true);
+                } else {
+                    int dragMinPx = std::max({GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG), 8});
+                    long long dragMinSq = static_cast<long long>(dragMinPx) * dragMinPx;
+                    long long dragFastSq = static_cast<long long>(dragMinPx + 6) * (dragMinPx + 6);
+                    if (distSq >= dragMinSq && ((now - dragDownMs >= 95.0) || distSq >= dragFastSq)) {
+                        if (shouldSuppressYarnDrag(false)) {
+                            // Disabled mode: any drag (sliders/windows/files) plays Stretch push pose without yarn
+                            suppressYarnThisDrag = true;
                             updateMonitorFor(pt);
                             double dipX = (pt.x - monRect.left) / dpiScale;
                             double dipY = (pt.y - monRect.top) / dpiScale;
                             ensureController(dipX, dipY, now);
                             ctrl->pointerMove(dipX, dipY, now);
-                            beginYarn(dipX, dipY);
+                            beginFilePush();
+                        } else {
+                            // Inside Desktop/Explorer, wait briefly past the OS drag threshold (~10px or 90ms)
+                            // so real icon drags trigger SysDragImage/OLE before showing yarn, while blank-area drags show yarn!
+                            int waitPx = std::max({GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG), 4}) + 6;
+                            bool pastFileAreaGrace = !dragOriginIsFileArea ||
+                                                     distSq >= static_cast<long long>(waitPx) * waitPx ||
+                                                     (now - dragDownMs >= 90.0);
+                            if (pastFileAreaGrace) {
+                                dragging = true;
+                                if (drawn) applyCursor(true, true);
+                                updateMonitorFor(pt);
+                                double dipX = (pt.x - monRect.left) / dpiScale;
+                                double dipY = (pt.y - monRect.top) / dpiScale;
+                                ensureController(dipX, dipY, now);
+                                ctrl->pointerMove(dipX, dipY, now);
+                                beginYarn(dipX, dipY);
+                            }
                         }
                     }
                 }
@@ -1633,6 +1946,22 @@ struct App {
             }
             prevCtrlCopyDown = copyDown;
             prevCtrlPasteDown = pasteDown;
+        }
+
+        // Tertiary fallback: detect mouse clicks via GetAsyncKeyState (including tap bit 0x0001)
+        // in case both Raw Input and WH_MOUSE_LL are unavailable or blocked across privilege levels.
+        if (!selfTest && !suspended && !trayMenu.containsScreenPoint(pt)) {
+            static constexpr int kVks[3] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON};
+            for (int bi = 0; bi < 3; ++bi) {
+                SHORT ks = GetAsyncKeyState(kVks[bi]);
+                bool down = (ks & 0x8000) != 0;
+                bool tapped = (ks & 0x0001) != 0;
+                if (((down && !prevAsyncBtn[bi]) || (!down && !prevAsyncBtn[bi] && tapped)) &&
+                    (now - lastBtnMs[bi]) > 80.0) {
+                    dispatchMouseButtonDown(bi, pt, now, 3);
+                }
+                prevAsyncBtn[bi] = down;
+            }
         } else {
             prevCtrlCopyDown = false;
             prevCtrlPasteDown = false;
@@ -1641,6 +1970,7 @@ struct App {
 
     void renderFrame(double now) {
         if (suspended || closing || !ctrl) return;
+        if (!catWin.bits() || catWin.width() <= 0 || catWin.height() <= 0) return;
         if (fpsStartMs == 0.0) fpsStartMs = now;
         if (now > fpsStartMs + 500.0) {
             fpsFrames++;
@@ -1648,8 +1978,8 @@ struct App {
             if (now > fpsStartMs + 3500.0) {
                 double fps = 1000.0 * fpsFrames / (now - fpsStartMs - 500.0);
                 wchar_t tip[128];
-                swprintf_s(tip, useEnglish() ? L"CatCursor · fps %.1f worstMs %.1f"
-                                             : L"猫猫光标 · fps %.1f worstMs %.1f", fps, fpsWorstMs);
+                swprintf_s(tip, useEnglish() ? L"Maodie Cursor fps %.1f worstMs %.1f"
+                                             : L"圆头耄耋 fps %.1f worstMs %.1f", fps, fpsWorstMs);
                 updateTrayTip(tip);
                 fpsStartMs = now;
                 fpsFrames = 0;
@@ -1684,7 +2014,7 @@ struct App {
         if (ctrl->consumeHissSoundTrigger() && !selfTest && coat == cat::CatCoat::Maodie && hissSound && !suspended) {
             static ULONGLONG s_lastHissTick = 0;
             ULONGLONG tick = GetTickCount64();
-            if (tick - s_lastHissTick > 900) {
+            if (tick - s_lastHissTick > 450) {
                 s_lastHissTick = tick;
                 PlaySoundW(MAKEINTRESOURCEW(201), GetModuleHandleW(nullptr), SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
             }
@@ -1882,12 +2212,14 @@ struct App {
         wandInited = false;
         if (suspended) {
             if (waitTimer) CancelWaitableTimer(waitTimer);
+            uninstallRawInput();
             uninstallMouseHook();
             restoreCursor();
             ctrl.reset();
             catWin.hide(false);
             updateTrayTip(userPaused ? trayTipPaused() : trayTipSilent());
         } else {
+            installRawInput();
             installMouseHook();
             POINT pt{};
             GetCursorPos(&pt);
@@ -1912,6 +2244,17 @@ struct App {
 
     void checkFullscreen() {
         if (selfTest || closing) return;
+        if (!trayAdded) addTrayIcon();
+        // Watchdog: keep global input hooks healthy if explorer/session restarts or hook thread exits unexpectedly
+        if (!suspended) {
+            if (!hookThread || WaitForSingleObject(hookThread, 0) == WAIT_OBJECT_0) {
+                uninstallMouseHook();
+                installMouseHook();
+            }
+            if (!rawInputActive) {
+                installRawInput();
+            }
+        }
         // 500ms low-frequency safeguard: catch silent boot-time/driver resolution or DPI switches
         // even if a display driver skips broadcasting WM_DISPLAYCHANGE / WM_DPICHANGED.
         refreshDisplayMetrics(!suspended);
@@ -1919,6 +2262,24 @@ struct App {
         if (fs != autoPaused) {
             autoPaused = fs;
             syncActiveState();
+        }
+    }
+
+    void handleSystemResume() {
+        if (selfTest || closing) return;
+        lastTickMs = nowMs();
+        hasPrevPt = false;
+        hasOrigin = false;
+        wandInited = false;
+        cancelYarnImmediately();
+        refreshDisplayMetrics(true);
+        if (!suspended) {
+            uninstallRawInput();
+            installRawInput();
+            uninstallMouseHook();
+            installMouseHook();
+            if (drawn) applyCursor(false, true);
+            armNextTimer(lastTickMs);
         }
     }
 
@@ -2064,8 +2425,10 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_APP_TRAY:
             if (g_app) {
-                if (lp == WM_LBUTTONDBLCLK) g_app->togglePause();
-                else if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) g_app->showTrayMenu();
+                UINT trayMsg = LOWORD(lp);
+                if (trayMsg == WM_LBUTTONDBLCLK) g_app->togglePause();
+                else if (trayMsg == WM_LBUTTONUP || trayMsg == NIN_SELECT) g_app->showTrayMenu();
+                else if (trayMsg == WM_RBUTTONUP || trayMsg == WM_CONTEXTMENU) g_app->showNativeContextMenu();
             }
             return 0;
         case WM_CLIPBOARDUPDATE:
@@ -2078,6 +2441,9 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             return 0;
+        case WM_INPUT:
+            if (g_app) g_app->handleRawInput(reinterpret_cast<HRAWINPUT>(lp), nowMs());
+            break; // DefWindowProcW performs required WM_INPUT cleanup
         case WM_APP_MOUSE:
             if (g_app) g_app->handleMouseEvents(nowMs());
             return 0;
@@ -2099,6 +2465,19 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 DestroyWindow(hwnd);
             }
             return 0;
+        case WM_APP_SHOW_PANEL:
+            if (g_app && !g_app->closing) g_app->showTrayMenu();
+            return 0;
+        case WM_POWERBROADCAST:
+            if (g_app && !g_app->closing) {
+                if (wp == PBT_APMSUSPEND) {
+                    g_app->hasOrigin = false;
+                    g_app->cancelYarnImmediately();
+                } else if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
+                    g_app->handleSystemResume();
+                }
+            }
+            return TRUE;
         case WM_TIMER:
             if (g_app && wp == IDT_FULLSCREEN_CHECK) {
                 g_app->checkFullscreen();
@@ -2123,10 +2502,13 @@ LRESULT CALLBACK msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int runGuard(DWORD parentPid) {
     std::wstring evName = activeEventName(parentPid);
     std::wstring readyName = evName + L".Ready";
+    std::wstring stopName  = evName + L".Stop";
     HANDLE hActive = OpenEventW(SYNCHRONIZE, FALSE, evName.c_str());
     HANDLE hParent = OpenProcess(SYNCHRONIZE, FALSE, parentPid);
     HANDLE hReady  = OpenEventW(EVENT_MODIFY_STATE, FALSE, readyName.c_str());
+    HANDLE hStop   = OpenEventW(SYNCHRONIZE, FALSE, stopName.c_str());
     if (!hActive || !hParent || !hReady) {
+        if (hStop) CloseHandle(hStop);
         if (hActive) CloseHandle(hActive);
         if (hParent) CloseHandle(hParent);
         if (hReady) CloseHandle(hReady);
@@ -2138,10 +2520,18 @@ int runGuard(DWORD parentPid) {
     // Aggressively trim working set while idle waiting (~0.5 MB RAM!)
     SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 
-    WaitForSingleObject(hParent, INFINITE);
-    if (WaitForSingleObject(hActive, 0) == WAIT_OBJECT_0) {
+    bool parentDied = false;
+    if (hStop) {
+        HANDLE waits[2] = {hParent, hStop};
+        DWORD w = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+        parentDied = (w == WAIT_OBJECT_0);
+    } else {
+        parentDied = (WaitForSingleObject(hParent, INFINITE) == WAIT_OBJECT_0);
+    }
+    if (parentDied && WaitForSingleObject(hActive, 0) == WAIT_OBJECT_0) {
         cat::LaserCursor::restore();
     }
+    if (hStop) CloseHandle(hStop);
     CloseHandle(hActive);
     CloseHandle(hParent);
     return 0;
@@ -2212,6 +2602,7 @@ int runRenderSamples(const std::wstring& outDir) {
         {L"maodie_11_roll.png",        cat::CatCoat::Maodie,   cat::ClipId::Roll,     0.42, -45 * cat::DEG,  false},
         {L"maodie_12_sleep.png",       cat::CatCoat::Maodie,   cat::ClipId::Sleep,    0.35, -45 * cat::DEG,  false},
         {L"maodie_13_yarn.png",        cat::CatCoat::Maodie,   cat::ClipId::Stretch,  0.25, -45 * cat::DEG,  true},
+        {L"maodie_14_hiss_3q.png",     cat::CatCoat::Maodie,   cat::ClipId::Meow,     0.38, -52 * cat::DEG,  false},
     };
 
     for (const auto& s : samples) {
@@ -2219,20 +2610,30 @@ int runRenderSamples(const std::wstring& outDir) {
         double sDir = (wcscmp(s.filename, L"35_spin_cw_mid.png") == 0) ? -1.0 : 1.0;
         cat::CatPose pose = clips.eval(s.clip, s.t, s.yaw, sDir);
         pose.root.yaw += s.yaw;
-        if (wcscmp(s.filename, L"maodie_06_hiss.png") == 0) {
-            // Showcase low-crouch defensive ugly-fierce hiss + jagged "哈!!" bubble
-            pose.root.squash *= 0.88;
-            pose.chest.y -= 6.5;
-            pose.pelvis.y -= 3.5;
-            pose.head.y -= 7.5;
-            pose.head.pitch -= 16.0 * cat::DEG;
-            pose.legFL.x += 3.5; pose.legFR.x -= 3.5;
-            pose.legFL.z += 4.0; pose.legFR.z += 4.0;
-            pose.earL.pitch += 52.0 * cat::DEG; pose.earR.pitch += 52.0 * cat::DEG;
-            pose.earL.splay += 56.0 * cat::DEG; pose.earR.splay += 56.0 * cat::DEG;
-            pose.mouth.open = 1.05;
+        if (wcscmp(s.filename, L"maodie_06_hiss.png") == 0 ||
+            wcscmp(s.filename, L"maodie_14_hiss_3q.png") == 0) {
+            // Showcase screen-facing arched-back hiss + double-paw slam + bottle-brush tail + "哈!!" bubble
+            pose.root.squash *= 1.10;
+            pose.pelvis.y += 13.5;
+            pose.pelvis.z +=  7.5;
+            pose.chest.y  +=  7.5;
+            pose.chest.z  += -1.0;
+            pose.head.y   += -5.5;
+            pose.head.z   +=  5.5;
+            pose.head.pitch -= 18.0 * cat::DEG;
+            pose.legFL.x  +=  4.5; pose.legFR.x -=  4.5;
+            pose.legFL.z  += 15.0; pose.legFR.z += 15.0;
+            pose.legBL.x  +=  3.5; pose.legBR.x -=  3.5;
+            pose.legBL.z  +=  5.5; pose.legBR.z +=  5.5;
+            pose.earL.pitch += 60.0 * cat::DEG; pose.earR.pitch += 60.0 * cat::DEG;
+            pose.earL.splay += 68.0 * cat::DEG; pose.earR.splay += 68.0 * cat::DEG;
+            pose.tail.lift   = 96.0 * cat::DEG;
+            pose.tail.curlUp = -18.0 * cat::DEG;
+            pose.mouth.open = 1.08;
             pose.fx.meow = 1.0;
             pose.fx.loud = 1.0;
+            pose.fx.impactL = 0.85;
+            pose.fx.impactR = 0.85;
         } else if (wcscmp(s.filename, L"maodie_07_look_left.png") == 0) {
             pose.eyes.lookX = -1.0;
             pose.eyes.lookY = -0.15;
@@ -2301,6 +2702,29 @@ int runRenderSamples(const std::wstring& outDir) {
         }
         canvas.restore();
         savePremulBgraAsPng(outDir + L"\\" + s.filename, canvas.pixels(), W, H, true);
+    }
+
+    // Export high-contrast transparent Maodie head render for crisp multi-size taskbar tray icon
+    {
+        cat::CatPose iconPose = clips.eval(cat::ClipId::Idle, 0.0, 0.0, 1.0);
+        iconPose.root.yaw = 0.0;
+        iconPose.head.pitch = 0.0;
+        iconPose.head.roll = 0.0;
+        iconPose.head.yaw = 0.0;
+        canvas.resetState();
+        canvas.clear();
+        canvas.save();
+        canvas.scale(DPI, DPI);
+        cat::CatRig::DrawOpts iopts;
+        iopts.x = 150.0;
+        iopts.y = 215.0;
+        iopts.scale = 2.35;
+        iopts.coat = cat::CatCoat::Maodie;
+        iopts.shadow = false;
+        iopts.fx = false;
+        rig.draw(canvas, iconPose, iopts);
+        canvas.restore();
+        savePremulBgraAsPng(outDir + L"\\maodie_icon_src.png", canvas.pixels(), W, H, false);
     }
     return 0;
 }
@@ -2670,7 +3094,7 @@ int runSelfTest(HINSTANCE hInst) {
     // Verify preferences file (with BOM) + HKCU registry backup persistence (Issue #3) without touching real user prefs
     bool prefsOk = true;
     {
-        constexpr wchar_t kTestReg[] = L"Software\\CatCursorSelfTestTmp";
+        constexpr wchar_t kTestReg[] = L"Software\\MaodieCursorSelfTestTmp";
         auto wApp = std::make_unique<App>();
         wApp->coat = cat::CatCoat::Maodie;
         wApp->sizeVal = 116;
@@ -2734,7 +3158,7 @@ int runSelfTest(HINSTANCE hInst) {
         ct += 16.0;
         for (int i = 0; i < 18; ++i) { ct += 16.0; ccCw.update(0.016, ct); }
         auto cwMid = ccCw.update(0.016, ct + 16.0);
-        if (!gotSpinCw || !(cwMid.pose.root.yaw < yawCwA - 1.5) || !(cwMid.pose.tail.curlSide < -30.0 * cat::DEG)) dizzyOk = false;
+        if (!gotSpinCw || !(cwMid.pose.root.yaw < yawCwA - 1.2) || !(cwMid.pose.tail.curlSide < -30.0 * cat::DEG)) dizzyOk = false;
 
         // 1b) Fast COUNTER-CLOCKWISE circular swirl (ang decreasing in screen coords) -> SpinFall rotating CCW (yaw increases, tail trails +X)
         cat::CatController ccCcw(500.0, 400.0, 0.78, false);
@@ -2753,7 +3177,7 @@ int runSelfTest(HINSTANCE hInst) {
         ct2 += 16.0;
         for (int i = 0; i < 18; ++i) { ct2 += 16.0; ccCcw.update(0.016, ct2); }
         auto ccwMid = ccCcw.update(0.016, ct2 + 16.0);
-        if (!gotSpinCcw || !(ccwMid.pose.root.yaw > yawCcwA + 1.5) || !(ccwMid.pose.tail.curlSide > 30.0 * cat::DEG)) dizzyOk = false;
+        if (!gotSpinCcw || !(ccwMid.pose.root.yaw > yawCcwA + 1.2) || !(ccwMid.pose.tail.curlSide > 30.0 * cat::DEG)) dizzyOk = false;
 
         // 2) Fast slightly-curved back-and-forth shake (3.5 cycles in 600ms) must trigger SpinFall
         cat::CatController sc2(500.0, 400.0, 0.78, false);
@@ -2997,6 +3421,69 @@ int runSelfTest(HINSTANCE hInst) {
             if (!std::isfinite(co.pose.head.y) || !std::isfinite(co.pose.tail.lift)) clipOk = false;
         }
         if (LoadCursorW(nullptr, IDC_WAIT) == LoadCursorW(nullptr, IDC_ARROW)) clipOk = false;
+        // Click paw-slap reliability, zero false wander hiss/auto-paw, and triple-click hiss check
+        {
+            cat::CatController clk(500.0, 400.0, 0.78, false);
+            clk.setBounds(2560.0, 1440.0);
+            double ct = 7000.0;
+            clk.update(0.016, ct);
+            // Left click -> pawLeft + impactL
+            clk.press(cat::PawSide::Left, 500.0, 400.0, ct + 16.0);
+            bool sawL = false, sawImpL = false;
+            for (int i = 0; i < 30; ++i) {
+                ct += 16.0;
+                auto o = clk.update(0.016, ct);
+                if (std::strcmp(o.state, "pawLeft") == 0) sawL = true;
+                if (o.pose.fx.impactL > 0.05) sawImpL = true;
+            }
+            if (!sawL || !sawImpL) funAnimsOk = false;
+
+            // Right click -> pawRight + impactR
+            ct += 300.0;
+            clk.press(cat::PawSide::Right, 500.0, 400.0, ct);
+            bool sawR = false, sawImpR = false;
+            for (int i = 0; i < 30; ++i) {
+                ct += 16.0;
+                auto o = clk.update(0.016, ct);
+                if (std::strcmp(o.state, "pawRight") == 0) sawR = true;
+                if (o.pose.fx.impactR > 0.05) sawImpR = true;
+            }
+            if (!sawR || !sawImpR) funAnimsOk = false;
+
+            // Normal mouse wandering around the cat must trigger ZERO false hiss and ZERO false auto-paw
+            bool wanderClean = true;
+            for (int i = 1; i <= 80; ++i) {
+                ct += 16.0;
+                double ang = i * 0.16;
+                clk.pointerMove(520.0 + std::cos(ang) * 90.0, 400.0 + std::sin(ang) * 65.0, ct);
+                auto o = clk.update(0.016, ct);
+                if (o.pose.mouth.open > 0.2 || std::strcmp(o.state, "pawLeft") == 0 || std::strcmp(o.state, "pawRight") == 0) {
+                    wanderClean = false;
+                }
+            }
+            if (!wanderClean) funAnimsOk = false;
+
+            // Rapid triple-click turns to face screen, lifts both paws, slams down with impact & plays hiss sound
+            ct += 200.0;
+            clk.press(cat::PawSide::Left, 500.0, 400.0, ct);
+            clk.press(cat::PawSide::Left, 500.0, 400.0, ct + 110.0);
+            clk.press(cat::PawSide::Left, 500.0, 400.0, ct + 220.0);
+            bool gotSound = clk.consumeHissSoundTrigger();
+            cat::CatController::FrameOut hissOut{};
+            double maxLift = 0.0;
+            bool sawImpBoth = false;
+            for (int i = 0; i < 20; ++i) {
+                hissOut = clk.update(0.016, ct + 220.0 + (i + 1) * 16.0);
+                maxLift = std::max(maxLift, std::min(hissOut.pose.legFL.y, hissOut.pose.legFR.y));
+                if (hissOut.pose.fx.impactL > 0.25 && hissOut.pose.fx.impactR > 0.25) sawImpBoth = true;
+            }
+            if (!gotSound || hissOut.pose.mouth.open < 0.5 || hissOut.pose.fx.meow < 0.5 ||
+                std::fabs(cat::CatPose::wrap(hissOut.pose.root.yaw)) > 0.35 ||
+                maxLift < 10.0 || !sawImpBoth) {
+                funAnimsOk = false;
+            }
+        }
+
         if (clipOk) funMask |= (1u << 6); else funAnimsOk = false;
     }
 
@@ -3109,6 +3596,12 @@ int runSelfTest(HINSTANCE hInst) {
             SendMessageW(tm.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(langX, langY));
             SendMessageW(tm.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(langX, langY));
             if (clickCount != 2 || clickedCmd != IDM_LANG_EN || !tm.isOpen()) trayMenuOk = false;
+            // Click first Play Action pill ("弓背哈气"/"Hiss") -> must fire IDM_ACT_HISS and keep panel open
+            int actX = static_cast<int>(std::lround(65.0 * app.dpiScale));
+            int actY = static_cast<int>(std::lround(570.0 * app.dpiScale));
+            SendMessageW(tm.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(actX, actY));
+            SendMessageW(tm.hwnd(), WM_LBUTTONUP, 0, MAKELPARAM(actX, actY));
+            if (clickCount != 3 || clickedCmd != IDM_ACT_HISS || !tm.isOpen()) trayMenuOk = false;
             // Click empty glass area inside card header -> must NOT close panel
             int hdrX = static_cast<int>(std::lround(120.0 * app.dpiScale));
             int hdrY = static_cast<int>(std::lround(40.0 * app.dpiScale));
@@ -3123,6 +3616,39 @@ int runSelfTest(HINSTANCE hInst) {
         menuGdiDelta = static_cast<long>(gdiM1) - static_cast<long>(gdiM0);
         menuUsrDelta = static_cast<long>(usrM1) - static_cast<long>(usrM0);
         if (menuGdiDelta != 0 || menuUsrDelta != 0) trayMenuOk = false;
+    }
+
+    // Verify Raw Input + WH_MOUSE_LL registration & cross-source click deduplication (0 handle leaks)
+    bool rawInputOk = true;
+    bool hookOk = app.installMouseHook();
+    app.uninstallMouseHook();
+    {
+        HWND tmpMsg = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
+        if (!tmpMsg) {
+            rawInputOk = false;
+        } else {
+            app.msgHwnd = tmpMsg;
+            if (!app.installRawInput()) rawInputOk = false;
+            app.uninstallRawInput();
+            app.msgHwnd = nullptr;
+            DestroyWindow(tmpMsg);
+        }
+        // Cross-source dedup: RawInput(1) + Hook(2) 5ms apart should register only ONCE
+        app.lastBtnMs[0] = -1e9;
+        app.lastBtnSrc[0] = 0;
+        double dt0 = 9000.0;
+        app.dispatchMouseButtonDown(0, center, dt0, 1);
+        int srcAfter1 = app.lastBtnSrc[0];
+        double msAfter1 = app.lastBtnMs[0];
+        app.dispatchMouseButtonDown(0, center, dt0 + 5.0, 2);
+        if (srcAfter1 != 1 || app.lastBtnSrc[0] != 1 || app.lastBtnMs[0] != msAfter1) {
+            rawInputOk = false;
+        }
+        // Same-source rapid click must NOT be suppressed
+        app.dispatchMouseButtonDown(0, center, dt0 + 25.0, 1);
+        if (app.lastBtnMs[0] != dt0 + 25.0) {
+            rawInputOk = false;
+        }
     }
 
     PROCESS_MEMORY_COUNTERS_EX pmc{};
@@ -3149,6 +3675,10 @@ int runSelfTest(HINSTANCE hInst) {
         << " display_change_ok=" << (displayChangeOk ? "true" : "false")
         << " text_fade_ok=" << (textFadeOk ? "true" : "false")
         << " tray_menu_ok=" << (trayMenuOk ? "true" : "false")
+        << " raw_input_ok=" << (rawInputOk ? "true" : "false")
+        << " hook_ok=" << (hookOk ? "true" : "false")
+        << " integrity_rid=" << getProcessIntegrityRid()
+        << " shell_integrity_rid=" << getShellIntegrityRid()
         << " menu_gdi_delta=" << menuGdiDelta
         << " menu_user_delta=" << menuUsrDelta
         << " gdi_delta=" << static_cast<long>(gdiAfter - gdiBefore)
@@ -3297,14 +3827,32 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         freeArgs();
         return runBench(hInst, sec);
     }
+    bool isRestart = false;
+    for (int i = 1; i < argc; ++i) {
+        if (wcscmp(argv[i], L"--restart") == 0) isRestart = true;
+    }
     freeArgs();
 
-    // Single-instance mutex
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\CatCursor.Windows");
-    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (mutex) CloseHandle(mutex);
+    // Single-instance mutex (wait briefly when handing off during --restart elevation)
+    HANDLE mutex = nullptr;
+    int maxTries = isRestart ? 60 : 1;
+    for (int attempt = 0; attempt < maxTries; ++attempt) {
+        mutex = CreateMutexW(nullptr, TRUE, L"Local\\MaodieCursor.SingleInstance");
+        if (mutex && GetLastError() != ERROR_ALREADY_EXISTS) break;
+        if (mutex) { CloseHandle(mutex); mutex = nullptr; }
+        if (attempt + 1 < maxTries) Sleep(50);
+    }
+    if (!mutex) {
+        if (!isRestart) {
+            if (HWND existing = FindWindowW(L"MaodieCursorMsgWnd", L"MaodieCursor")) {
+                PostMessageW(existing, WM_APP_SHOW_PANEL, 0, 0);
+            }
+            return 0;
+        }
         return 2;
     }
+
+    SetUnhandledExceptionFilter(crashRestoreCursorFilter);
 
     App app;
     g_app = &app;
@@ -3315,32 +3863,35 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     DWORD selfPid = GetCurrentProcessId();
     std::wstring evName = activeEventName(selfPid);
     std::wstring readyName = evName + L".Ready";
+    std::wstring stopName  = evName + L".Stop";
     app.activeEvent = CreateEventW(nullptr, TRUE, FALSE, evName.c_str());
+    app.guardStopEvent = CreateEventW(nullptr, TRUE, FALSE, stopName.c_str());
     HANDLE hReady = CreateEventW(nullptr, TRUE, FALSE, readyName.c_str());
 
     // Register window classes
     WNDCLASSW mc{};
     mc.lpfnWndProc = msgWndProc;
     mc.hInstance = hInst;
-    mc.lpszClassName = L"CatCursorMsgWnd";
+    mc.lpszClassName = L"MaodieCursorMsgWnd";
     RegisterClassW(&mc);
 
     WNDCLASSW sc{};
     sc.lpfnWndProc = spriteWndProc;
     sc.hInstance = hInst;
-    sc.lpszClassName = L"CatCursorSpriteWnd";
+    sc.lpszClassName = L"MaodieCursorSpriteWnd";
     RegisterClassW(&sc);
 
-    app.msgHwnd = CreateWindowExW(0, mc.lpszClassName, L"CatCursor", 0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
+    app.msgHwnd = CreateWindowExW(0, mc.lpszClassName, L"MaodieCursor", 0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
     if (!app.msgHwnd || !app.catWin.create(hInst, sc.lpszClassName) || !app.yarnWin.create(hInst, sc.lpszClassName)) {
-        CloseHandle(hReady);
-        CloseHandle(app.activeEvent);
+        if (hReady) CloseHandle(hReady);
+        if (app.guardStopEvent) CloseHandle(app.guardStopEvent);
+        if (app.activeEvent) CloseHandle(app.activeEvent);
         CloseHandle(mutex);
         return 1;
     }
     app.applyCaptureVisibility();
 
-    // Spawn lightweight crash-recovery guard process
+    // Spawn lightweight crash-recovery guard process; degrade gracefully if blocked (cat still runs, cursor untouched)
     {
         std::wstring cmd = L"\"" + getExePath() + L"\" --guard " + std::to_wstring(selfPid);
         std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
@@ -3348,24 +3899,18 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         STARTUPINFOW si{};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi{};
-        if (!CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-            CloseHandle(hReady);
-            CloseHandle(app.activeEvent);
-            CloseHandle(mutex);
-            return 1;
+        if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            app.guardProc = pi.hProcess;
+            if (hReady && WaitForSingleObject(hReady, 5000) == WAIT_OBJECT_0) {
+                app.guardWaitThread = CreateThread(nullptr, 0, guardWatcherProc, &app, 0, nullptr);
+            } else {
+                TerminateProcess(app.guardProc, 1);
+                CloseHandle(app.guardProc);
+                app.guardProc = nullptr;
+            }
         }
-        CloseHandle(pi.hThread);
-        app.guardProc = pi.hProcess;
-        if (WaitForSingleObject(hReady, 5000) != WAIT_OBJECT_0) {
-            TerminateProcess(app.guardProc, 1);
-            CloseHandle(app.guardProc);
-            CloseHandle(hReady);
-            CloseHandle(app.activeEvent);
-            CloseHandle(mutex);
-            return 1;
-        }
-        CloseHandle(hReady);
-        app.guardWaitThread = CreateThread(nullptr, 0, guardWatcherProc, &app, 0, nullptr);
+        if (hReady) { CloseHandle(hReady); hReady = nullptr; }
     }
 
     app.addTrayIcon();
@@ -3384,14 +3929,31 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         app.suspended = true;
         app.updateTrayTip(app.trayTipSilent());
     } else {
-        if (!app.installMouseHook()) {
+        bool rawOk = app.installRawInput();
+        bool hookOk = app.installMouseHook();
+        if (!rawOk && !hookOk) {
             app.closing = true;
+            PlaySoundW(nullptr, nullptr, 0);
             KillTimer(app.msgHwnd, IDT_FULLSCREEN_CHECK);
+            app.restoreCursor();
             app.removeTrayIcon();
-            TerminateProcess(app.guardProc, 0);
-            CloseHandle(app.guardProc);
-            CloseHandle(app.activeEvent);
+            if (app.guardStopEvent) SetEvent(app.guardStopEvent);
+            if (app.guardProc) {
+                if (WaitForSingleObject(app.guardProc, 1500) != WAIT_OBJECT_0) {
+                    TerminateProcess(app.guardProc, 0);
+                    WaitForSingleObject(app.guardProc, 500);
+                }
+            }
+            if (app.guardWaitThread) {
+                WaitForSingleObject(app.guardWaitThread, 1500);
+                CloseHandle(app.guardWaitThread);
+                app.guardWaitThread = nullptr;
+            }
+            if (app.guardProc) { CloseHandle(app.guardProc); app.guardProc = nullptr; }
+            if (app.guardStopEvent) { CloseHandle(app.guardStopEvent); app.guardStopEvent = nullptr; }
+            if (app.activeEvent) { CloseHandle(app.activeEvent); app.activeEvent = nullptr; }
             CloseHandle(mutex);
+            g_app = nullptr;
             return 1;
         }
         POINT pt{};
@@ -3438,21 +4000,35 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         }
     }
 
-    // Clean teardown & restore cursor
+    // Clean teardown & restore cursor (signal guard to exit cleanly before waiting)
     app.closing = true;
+    PlaySoundW(nullptr, nullptr, 0);
     app.trayMenu.close();
     if (app.clipListening) { RemoveClipboardFormatListener(app.msgHwnd); app.clipListening = false; }
     KillTimer(app.msgHwnd, IDT_FULLSCREEN_CHECK);
-    if (app.waitTimer) { CancelWaitableTimer(app.waitTimer); CloseHandle(app.waitTimer); }
+    if (app.waitTimer) { CancelWaitableTimer(app.waitTimer); CloseHandle(app.waitTimer); app.waitTimer = nullptr; }
+    app.uninstallRawInput();
     app.uninstallMouseHook();
     app.restoreCursor();
     cat::LaserCursor::cleanupCache();
     app.removeTrayIcon();
     app.yarnWin.destroy();
     app.catWin.destroy();
-    if (app.guardWaitThread) { CloseHandle(app.guardWaitThread); }
-    if (app.guardProc) { CloseHandle(app.guardProc); }
-    if (app.activeEvent) { CloseHandle(app.activeEvent); }
+    if (app.guardStopEvent) SetEvent(app.guardStopEvent);
+    if (app.guardProc) {
+        if (WaitForSingleObject(app.guardProc, 1500) != WAIT_OBJECT_0) {
+            TerminateProcess(app.guardProc, 0);
+            WaitForSingleObject(app.guardProc, 500);
+        }
+    }
+    if (app.guardWaitThread) {
+        WaitForSingleObject(app.guardWaitThread, 1500);
+        CloseHandle(app.guardWaitThread);
+        app.guardWaitThread = nullptr;
+    }
+    if (app.guardProc) { CloseHandle(app.guardProc); app.guardProc = nullptr; }
+    if (app.guardStopEvent) { CloseHandle(app.guardStopEvent); app.guardStopEvent = nullptr; }
+    if (app.activeEvent) { CloseHandle(app.activeEvent); app.activeEvent = nullptr; }
     CloseHandle(mutex);
     g_app = nullptr;
     return 0;

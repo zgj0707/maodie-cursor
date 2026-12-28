@@ -233,13 +233,14 @@ public:
         pointerMove(x, y, nowMs);
         IA_.active = false;
         zA_.reset();
+        startleT_ = 0.0;
         XA_ = 0.0; Sq_ = {RA_.x, RA_.y}; FA_ = 0.0;
         if (pA_.name == ClipId::SpinFall || (mA_.active && mA_.on)) return;
         if (isFunClip(pA_.name)) {
             switchState(ClipId::Idle, 0.12);
             WA_ = 0.0; nA_ = ClipId::Idle;
         }
-        // 2a) Rapid triple-click playfully makes the cat shout "MEOW!"
+        // Rapid triple-click playfully triggers the exaggerated arched-back hiss + sound!
         if (funAnims_) {
             clickTimes_[clickIdx_] = nowMs;
             clickIdx_ = (clickIdx_ + 1) % 3;
@@ -247,8 +248,8 @@ public:
             if (oldest > 0.0 && (nowMs - oldest) < 650.0 && nowMs >= nextTripleMeowMs_) {
                 nextTripleMeowMs_ = nowMs + 4000.0;
                 clickTimes_[0] = clickTimes_[1] = clickTimes_[2] = 0.0;
-                meow(0.95);
-                pendingHissSound_ = true;
+                triggerHiss();
+                return;
             }
         }
         if (hasQueuedDashPress_) {
@@ -256,7 +257,7 @@ public:
             if (eA_.size() > 3) eA_.erase(eA_.begin());
             return;
         }
-        if (w_.active) {
+        if (w_.active && std::hypot(wq(RA_.x) - t_.x, Bq(RA_.y) - t_.z) > oA_ + 90.0) {
             wakeUp(true);
             hasQueuedDashPress_ = true;
             eA_.clear();
@@ -264,6 +265,24 @@ public:
             return;
         }
         queuePaw(side);
+    }
+
+    void triggerHiss() {
+        if (pA_.name == ClipId::SpinFall) return;
+        pendingTrick_.reset();
+        shake_.reset();
+        IA_.active = false; w_.active = false; Z_.active = false; zA_.reset();
+        j_.active = false; xA_.clear(); hasQueuedDashPress_ = false; eA_.clear();
+        if (mA_.active) drop();
+        if (isRestClip(pA_.name) || isFunClip(pA_.name) || pA_.name == ClipId::Loading || pA_.name == ClipId::Roll) {
+            switchState(ClipId::Idle, 0.10);
+            WA_ = 0.0; nA_ = ClipId::Idle;
+        }
+        startleT_ = 1.0;
+        pendingHissSound_ = true;
+        XA_ = 0.0;
+        Sq_ = {RA_.x, RA_.y};
+        FA_ = 0.0;
     }
 
     void meow(double loud = 1.0) {
@@ -404,6 +423,7 @@ public:
         auto E = pointerVel();
         double S = std::hypot(E.first, E.second);
         double U = std::hypot(RA_.x - Sq_.x, RA_.y - Sq_.y);
+        if (XA_ > 0.25 && rq_ < 40.0) lastCalmMs_ = lV_;
         XA_ += dt;
         double m = std::max(FA_, (pA_.name == ClipId::Sleep || pA_.name == ClipId::LieDown) ? 5.0 : (isRestClip(pA_.name) ? 3.5 : 2.5));
         bool D = (U > m);
@@ -670,36 +690,35 @@ public:
                 if (S > 12.0)      cosToHead = std::max(cosToHead, (E.first * rxH + E.second * ryH) / (S * rLenH));
             }
 
-            // Issue #11 + Purr360 conflict-free priority:
-            // - Strictly blocked during Sleep / LieDown / Wake (never hovers while curled asleep!)
-            // - Strictly blocked during Purr360 / SpinFall / Roll / PounceWiggle / BigStretch / gentle petting (eV_ > 0.05 or lV_ < n_)
-            // - Strictly blocked during Run / Dash / fast sprint (rq_ >= 150) (never interrupts vigorous chasing!)
-            // - Separated from gentle petting by velocity: gentle strokes (<420 DIP/s) pet & purr; brisk direct pokes (>420 DIP/s) startle!
+            // Strict head-boop startle: only fires on a deliberate fast direct jab straight into the cat's head
+            // while recently calm (never false-triggers during normal mouse movement or wandering!).
             bool awakeNotRunning = (pA_.name != ClipId::Sleep && pA_.name != ClipId::LieDown && pA_.name != ClipId::Wake &&
                                     pA_.name != ClipId::SpinFall && pA_.name != ClipId::Purr360 && pA_.name != ClipId::Roll &&
                                     pA_.name != ClipId::PounceWiggle && pA_.name != ClipId::BigStretch &&
-                                    nA_ != ClipId::Run && !w_.active && rq_ < 150.0);
-            bool canStartle = funAnims_ && !kA_ && awakeNotRunning && !pettingOrShaking && !mA_.active && !j_.active &&
+                                    nA_ != ClipId::Run && !w_.active && rq_ < 110.0);
+            bool recentlyCalm = (XA_ > 0.25) || ((lV_ - lastCalmMs_) < 260.0);
+            bool canStartle = funAnims_ && !kA_ && awakeNotRunning && recentlyCalm && !pettingOrShaking && !mA_.active && !j_.active &&
                               lV_ >= nextStartleMs_;
 
-            if (canStartle && segHeadDist < 38.0 * GA_ &&
-                ((pokeApproach > 420.0 && cosToHead > 0.40) || (pokeSpd > 480.0 && cosToHead > 0.55 && prevHeadDist_ > 26.0 * GA_))) {
+            if (canStartle && segHeadDist < 30.0 * GA_ && prevHeadDist_ > 20.0 * GA_ &&
+                velApproach > 420.0 && cosToHead > 0.72) {
                 startleT_ = 1.0;
                 pendingHissSound_ = true;
-                nextStartleMs_ = lV_ + 2800.0;
+                nextStartleMs_ = lV_ + 4000.0;
                 headAimHold_ = 0.0;
                 w_.active = false;
                 if (pA_.name == ClipId::Sit || pA_.name == ClipId::GroomPaw || pA_.name == ClipId::Loading) wakeUp(true);
-            } else if (canStartle && headDist < 95.0 * GA_ && cosToHead > 0.58 && pokeApproach > 260.0) {
-                // Only hold position briefly (up to 0.20s) on a brisk direct poke toward the head,
-                // so gentle petting strokes (<400 DIP/s) around the head stay 100% fluid and unblocked!
-                if (headAimHold_ < 0.20) {
+            } else if (canStartle && headDist < 72.0 * GA_ && cosToHead > 0.78 && velApproach > 360.0) {
+                // Brief 120ms freeze-grace only during a deliberate fast straight-in jab at the head
+                if (headAimHold_ < 0.12) {
                     headAimHold_ += dt;
                     headAiming = true;
                 }
             } else {
-                headAimHold_ = std::max(0.0, headAimHold_ - dt * 4.0);
+                headAimHold_ = 0.0;
             }
+            (void)pokeSpd;
+            (void)pokeApproach;
 
             prevPtrX_ = RA_.x;
             prevPtrY_ = RA_.y;
@@ -727,7 +746,7 @@ public:
 
         // Hold grounded position during Wake (stand up cleanly before walking/running, zero belly-slide!)
         // and during startle arched-back hiss pose (never hangs in mid-air!)
-        bool startleFreeze = (startleT_ > 0.42) || headAiming;
+        bool startleFreeze = (startleT_ > 0.35) || headAiming;
         if (pA_.name != ClipId::SpinFall && !isRestClip(pA_.name) && !isFunClip(pA_.name) &&
             pA_.name != ClipId::Wake && !startleFreeze) {
             int sub = std::max(1, static_cast<int>(std::ceil(dt / 0.006)));
@@ -958,77 +977,8 @@ public:
             else CatClips::scream(pose, CatClips::meowAt(tq_.t), tq_.loud, kA_ ? 0.0 : tq_.clock);
         }
 
-        // Overlay hunter paw-reach (real-cat stalking & reaching toward the red dot cursor)
-        int huntPawMask = 0;
-        {
-            bool canHunt = !kA_ && !mA_.active && !j_.active && !w_.active && startleT_ <= 0.0 &&
-                           !isRestClip(KA) && !isTrick(KA) && KA != ClipId::Loading &&
-                           KA != ClipId::BigStretch && KA != ClipId::HeadShake &&
-                           KA != ClipId::GroomPaw && KA != ClipId::TailChase && KA != ClipId::PounceWiggle;
-            double ptrDist = std::hypot(N - t_.x, O - t_.z);
-            double ptrSpd = std::hypot(E.first, E.second);
-            bool activeChase = canHunt && (ptrSpd > 25.0 || ptrDist < oA_ + 62.0) && XA_ < 1.35;
-
-            if (activeChase && (ptrSpd > 45.0 || ptrDist > oA_ + 22.0)) {
-                wasChasing_ = true;
-            } else if (wasChasing_ && canHunt && ptrDist < oA_ + 20.0 && ptrSpd < 220.0 &&
-                       !pettingOrShaking && lV_ >= nextAutoCatchMs_) {
-                // Just caught up to the red dot -> instinctively pounce & tap it with a front paw!
-                wasChasing_ = false;
-                nextAutoCatchMs_ = lV_ + 1350.0;
-                double csY = std::cos(q_), snY = std::sin(q_);
-                double locX = (N - t_.x) * csY - (O - t_.z) * snY;
-                PawSide pSide = (locX > 5.0) ? PawSide::Left : (locX < -5.0 ? PawSide::Right : ((autoPawToggle_++ % 2 == 0) ? PawSide::Left : PawSide::Right));
-                queuePaw(pSide);
-            }
-
-            huntW_ += ((activeChase ? 1.0 : 0.0) - huntW_) * (1.0 - std::exp(-dt / (activeChase ? 0.08 : 0.16)));
-            if (huntW_ < 0.01) huntW_ = 0.0;
-
-            if (huntW_ > 0.04 && canHunt && nA_ == ClipId::Idle) {
-                catchPhase_ += dt * (4.2 + clamp(ptrSpd / 280.0, 0.0, 4.0));
-                double csY = std::cos(q_), snY = std::sin(q_);
-                double dxW = N - t_.x, dzW = O - t_.z;
-                double locX = dxW * csY - dzW * snY; // + = cat left
-                double locZ = dxW * snY + dzW * csY; // + = cat forward
-                double w = huntW_;
-
-                // Low stalking lean forward toward the cursor
-                pose.chest.y   += -2.8 * w;
-                pose.chest.z   +=  2.4 * w;
-                pose.head.y    += -2.2 * w;
-                pose.head.z    +=  3.4 * w;
-                pose.head.pitch += 10.0 * DEG * w;
-                pose.tail.lift  = mix(pose.tail.lift, 28.0 * DEG, w * 0.65);
-                pose.tail.wave += 0.24 * w;
-
-                // Pick leading paw based on cursor side, gently alternating when dead ahead
-                double sidePref = clamp(locX / 12.0, -1.0, 1.0);
-                double altWave = std::sin(catchPhase_);
-                double wL = w * clamp(0.55 + sidePref * 0.55 + altWave * 0.22, 0.0, 1.0);
-                double wR = w * clamp(0.55 - sidePref * 0.55 - altWave * 0.22, 0.0, 1.0);
-                double reachZ = clamp(locZ, 18.0, 39.0);
-                double reachLift = 2.8 + 3.4 * std::max(0.0, std::sin(catchPhase_ * 1.4));
-
-                if (wL > 0.18) {
-                    pose.legFL.x = mix(pose.legFL.x, clamp(locX + 3.5, 1.5, 14.0), wL);
-                    pose.legFL.z = mix(pose.legFL.z, reachZ, wL);
-                    pose.legFL.y = mix(pose.legFL.y, reachLift, wL);
-                    pose.legFL.curl = mix(pose.legFL.curl, 0.35, wL);
-                    huntPawMask |= 1;
-                }
-                if (wR > 0.18) {
-                    pose.legFR.x = mix(pose.legFR.x, clamp(locX - 3.5, -14.0, -1.5), wR);
-                    pose.legFR.z = mix(pose.legFR.z, reachZ, wR);
-                    pose.legFR.y = mix(pose.legFR.y, reachLift, wR);
-                    pose.legFR.curl = mix(pose.legFR.curl, 0.35, wR);
-                    huntPawMask |= 2;
-                }
-            }
-        }
-
-        // Active hand-control leg mask (bit 0 = FL, bit 1 = FR)
-        int pawMask = huntPawMask;
+        // Active hand-control leg mask (bit 0 = FL, bit 1 = FR) — only explicit clicks/drags, never random auto-slaps
+        int pawMask = 0;
         if (j_.active) pawMask = (j_.side == PawSide::Left) ? 1 : (j_.side == PawSide::Right ? 2 : 3);
         else if (mA_.active && mA_.g > 0.02) pawMask = 3;
 
@@ -1149,41 +1099,79 @@ public:
             clipNoteAlpha_ = std::max(0.0, clipNoteAlpha_ - dt / 0.25);
         }
 
-        // 8) Maodie low-crouch defensive hiss overlay (matching BV15puzzVEen 01:49-01:53):
-        // slams low into a defensive crouch, spreads front paws to brace, pins ears completely flat,
-        // wrinkles brow, opens mouth wide with 4 fangs, and triggers the jagged "哈!!" bubble!
+        // 8) Screen-facing exaggerated arched-back puffed-fur hiss with double-paw ground slam ("哈一下拍一下"):
+        // snaps toward the viewer (yaw -> 0), lifts both front paws, then slams them firmly onto the ground
+        // with impact shockwaves, sky-high arched spine, flat airplane ears, bottle-brush tail & "哈!!" bubble!
         if (startleT_ > 0.0) {
-            startleT_ = std::max(0.0, startleT_ - dt / 0.85);
+            startleT_ = std::max(0.0, startleT_ - dt / 1.05);
             double uSt = 1.0 - startleT_;
-            double crouchEnv = ss(0.0, 0.10, uSt) * (1.0 - ss(0.76, 1.0, uSt));
-            double earEnv    = ss(0.0, 0.07, uSt) * (1.0 - ss(0.80, 1.0, uSt));
-            double hissEnv   = ss(0.04, 0.14, uSt) * (1.0 - ss(0.72, 0.94, uSt));
+            double turnK = 1.0 - std::exp(-dt / 0.045);
+            q_ = CatPose::wrap(q_ + CatPose::wrap(0.0 - q_) * turnK);
+            g_ = q_;
+            V_ = 0.0;
+
+            double archEnv    = ss(0.0, 0.10, uSt) * (1.0 - ss(0.76, 1.0, uSt));
+            double earEnv     = ss(0.0, 0.07, uSt) * (1.0 - ss(0.80, 1.0, uSt));
+            double hissEnv    = ss(0.04, 0.14, uSt) * (1.0 - ss(0.72, 0.94, uSt));
+            double windup     = ss(0.0, 0.09, uSt) * (1.0 - ss(0.11, 0.21, uSt));
+            double slamHold   = ss(0.17, 0.22, uSt) * (1.0 - ss(0.76, 1.0, uSt));
+            double slamRecoil = ss(0.18, 0.22, uSt) * (1.0 - ss(0.22, 0.34, uSt));
+            double impEnv     = (uSt >= 0.20 && uSt < 0.56)
+                                    ? std::pow(clamp(1.0 - (uSt - 0.20) / 0.36, 0.0, 1.0), 1.35)
+                                    : 0.0;
             if (!kA_) {
-                pose.root.squash *= 1.0 - 0.14 * crouchEnv;
-                pose.chest.y  += -7.5 * crouchEnv;
-                pose.pelvis.y += -4.5 * crouchEnv;
-                pose.head.y   += -8.5 * crouchEnv;
-                pose.head.z   +=  3.5 * crouchEnv;
-                pose.head.pitch += -18.0 * DEG * earEnv;
-                pose.legFL.x  +=  3.8 * crouchEnv;
-                pose.legFR.x  += -3.8 * crouchEnv;
-                pose.legFL.z  +=  4.2 * crouchEnv;
-                pose.legFR.z  +=  4.2 * crouchEnv;
-                pose.earL.pitch += 52.0 * DEG * earEnv;
-                pose.earR.pitch += 52.0 * DEG * earEnv;
-                pose.earL.splay += 56.0 * DEG * earEnv;
-                pose.earR.splay += 56.0 * DEG * earEnv;
-                pose.tail.lift   = mix(pose.tail.lift, 26.0 * DEG, earEnv);
-                pose.tail.curlUp = mix(pose.tail.curlUp, 8.0 * DEG, earEnv);
-                pose.tail.wave  += 0.42 * crouchEnv;
-                pose.tail.phase += uSt * 6.5 * TAU;
+                pose.root.squash *= 1.0 + 0.10 * archEnv;
+                pose.pelvis.y += 13.5 * archEnv;
+                pose.pelvis.z +=  7.5 * archEnv;
+                pose.chest.y  +=  7.5 * archEnv - 3.5 * slamRecoil;
+                pose.chest.z  += -4.0 * archEnv + 3.0 * slamHold;
+                pose.head.y   += -5.5 * archEnv - 2.5 * slamRecoil;
+                pose.head.z   +=  5.5 * archEnv;
+                pose.head.yaw  = mix(pose.head.yaw, 0.0, earEnv);
+                pose.head.roll = mix(pose.head.roll, 0.0, earEnv);
+                pose.head.pitch += -18.0 * DEG * earEnv + 8.0 * DEG * slamRecoil;
+
+                // Windup lift -> double-paw slam forward onto ground
+                pose.legFL.y += 28.0 * windup;
+                pose.legFR.y += 28.0 * windup;
+                pose.legFL.x +=  9.0 * windup;
+                pose.legFR.x += -9.0 * windup;
+                pose.legFL.z += -2.0 * windup;
+                pose.legFR.z += -2.0 * windup;
+                pose.legFL.curl = std::max(pose.legFL.curl, 0.30 * windup);
+                pose.legFR.curl = std::max(pose.legFR.curl, 0.30 * windup);
+                if (slamHold > 0.0) {
+                    pose.legFL.y = mix(pose.legFL.y, 0.0, slamHold);
+                    pose.legFR.y = mix(pose.legFR.y, 0.0, slamHold);
+                }
+                pose.legFL.x  +=  4.5 * slamHold;
+                pose.legFR.x  += -4.5 * slamHold;
+                pose.legFL.z  += 15.0 * slamHold;
+                pose.legFR.z  += 15.0 * slamHold;
+                pose.legBL.x  +=  3.5 * archEnv;
+                pose.legBR.x  += -3.5 * archEnv;
+                pose.legBL.z  +=  5.5 * archEnv;
+                pose.legBR.z  +=  5.5 * archEnv;
+
+                pose.earL.pitch += 60.0 * DEG * earEnv;
+                pose.earR.pitch += 60.0 * DEG * earEnv;
+                pose.earL.splay += 68.0 * DEG * earEnv;
+                pose.earR.splay += 68.0 * DEG * earEnv;
+                pose.tail.lift   = mix(pose.tail.lift, 96.0 * DEG, earEnv);
+                pose.tail.curlUp = mix(pose.tail.curlUp, -18.0 * DEG, earEnv);
+                pose.tail.wave  += 0.45 * archEnv;
+                pose.tail.phase += uSt * 7.0 * TAU;
                 pose.eyes.open   = clamp(pose.eyes.open * (1.0 - 0.72 * hissEnv), 0.15, 1.0);
                 pose.eyes.happy  = 0.0;
-                pose.mouth.open  = std::max(pose.mouth.open, 1.05 * hissEnv);
+                pose.mouth.open  = std::max(pose.mouth.open, 1.08 * hissEnv);
                 pose.fx.meow     = std::max(pose.fx.meow, hissEnv);
                 pose.fx.loud     = 1.0;
                 pose.fx.boil     = std::floor(uSt * 14.0) / 14.0;
+                pose.fx.impactL  = std::max(pose.fx.impactL, impEnv);
+                pose.fx.impactR  = std::max(pose.fx.impactR, impEnv);
             }
+            // Free all 4 legs from old-world foot pinning during screen turn + double-paw slam
+            pawMask = 0xF;
         }
 
         hq_ = std::max(0.0, hq_ - dt / 0.3);
@@ -1513,7 +1501,7 @@ private:
         buildGait(ClipId::Walk, gaitWalk_);
         buildGait(ClipId::Run, gaitRun_);
 
-        oA_ = CatClips::REACH_Z - 4.0;
+        oA_ = CatClips::REACH_Z + 1.8;
         hitAt_ = CatClips::PAW_HIT;
         double sp0 = clips.eval(ClipId::Loading, 0.0).spinner.phase;
         double sp1 = clips.eval(ClipId::Loading, 0.02).spinner.phase;
@@ -1855,7 +1843,7 @@ private:
         double x = U + E.z * 0.12 - t_.z;
         double gA = std::hypot(MA, x);
         double TA = 0.0, NA = 0.0, Cq = 0.0;
-        bool awakeTrack = !kA_ && D != ClipId::Sleep && D != ClipId::LieDown && D != ClipId::SpinFall && D != ClipId::Roll;
+        bool awakeTrack = !kA_ && startleT_ <= 0.0 && D != ClipId::Sleep && D != ClipId::LieDown && D != ClipId::SpinFall && D != ClipId::Roll;
         if (awakeTrack && gA > 0.5 * oA_) {
             double sA = CatPose::wrap(std::atan2(MA, x) - q_);
             TA = clamp(sA, -0.85, 0.85) * (std::fabs(sA) > 2.6 ? 0.3 : 1.0);
@@ -2042,6 +2030,7 @@ private:
     bool idlePlayToggle_ = false;
     double perchW_ = 0.0, perchClock_ = 0.0;
     double runDur_ = 0.0, calmStillDur_ = 0.0;
+    double lastCalmMs_ = -1e9;
     double startleT_ = 0.0, clipPopT_ = 0.0, clipDeliverT_ = 0.0;
     double clipNoteAlpha_ = 0.0, clipTossT_ = 0.0;
     bool hasPrevPtr_ = false;
